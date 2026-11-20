@@ -22,7 +22,7 @@ const TITLE = "pi · proj · abcd";
 const extDir = realpathSync(mkdtempSync(join(tmpdir(), "pi-tabgroup-ext-")));
 const EXT_ID = extensionIdForPath(extDir);
 const WORKER_URL = `chrome-extension://${EXT_ID}/sw.js`;
-const PIN: ProfilePin = { userDataDir: "/udd", profileDir: "Default", label: "Dylan", savedAt: "" };
+const PIN: ProfilePin = { userDataDir: "/udd", profileDir: "Default", label: "Alex", savedAt: "" };
 
 process.on("exit", () => {
   rmSync(extDir, { recursive: true, force: true });
@@ -130,7 +130,7 @@ describe("prepareTabGroups", () => {
     });
     const r = await prepareTabGroups(client, opts());
     assert.equal(r.success, false);
-    assert.match(r.error.message, /did not start in "Dylan"/);
+    assert.match(r.error.message, /did not start in "Alex"/);
     assert.ok(fake.callsTo("Target.detachFromTarget").some((c) => c.params["sessionId"] === "s-sw"));
   });
 
@@ -138,14 +138,14 @@ describe("prepareTabGroups", () => {
     const { client, ctxSet } = await setup({
       pin: PIN,
       canned: {
-        "Target.getTargets": listing(page, worker("ctx-dylan")),
+        "Target.getTargets": listing(page, worker("ctx-alex")),
         "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s-sw" })],
-        "Runtime.evaluate": evaluate("Dylan@Example.com"),
+        "Runtime.evaluate": evaluate("Alex@Example.com"),
       },
     });
-    const r = await prepareTabGroups(client, opts({ profileFacts: () => Promise.resolve({ email: "dylan@example.com", emailShared: false, lastUsed: false }) }));
+    const r = await prepareTabGroups(client, opts({ profileFacts: () => Promise.resolve({ email: "alex@example.com", emailShared: false, lastUsed: false }) }));
     assert.deepEqual(r, ok("s-sw"));
-    assert.equal(ctxSet(), "ctx-dylan");
+    assert.equal(ctxSet(), "ctx-alex");
   });
 
   test("with a pin whose email differs, the worker is refused", async () => {
@@ -158,7 +158,7 @@ describe("prepareTabGroups", () => {
         "Runtime.evaluate": evaluate("someone@else.com"),
       },
     });
-    const r = await prepareTabGroups(client, opts({ profileFacts: () => Promise.resolve({ email: "dylan@example.com", emailShared: false, lastUsed: true }) }));
+    const r = await prepareTabGroups(client, opts({ profileFacts: () => Promise.resolve({ email: "alex@example.com", emailShared: false, lastUsed: true }) }));
     assert.equal(r.success, false);
   });
 
@@ -182,17 +182,17 @@ describe("prepareTabGroups", () => {
   });
 
   test("an email shared by two profiles proves nothing unless the pinned profile is the last used", async () => {
-    const shared = { email: "dylan@example.com", emailShared: true };
-    const refused = await setup({ pin: PIN, canned: pinnedWorker("dylan@example.com") });
+    const shared = { email: "alex@example.com", emailShared: true };
+    const refused = await setup({ pin: PIN, canned: pinnedWorker("alex@example.com") });
     assert.equal((await prepareTabGroups(refused.client, opts({ profileFacts: () => Promise.resolve({ ...shared, lastUsed: false }) }))).success, false);
-    const accepted = await setup({ pin: PIN, canned: pinnedWorker("dylan@example.com") });
+    const accepted = await setup({ pin: PIN, canned: pinnedWorker("alex@example.com") });
     assert.equal((await prepareTabGroups(accepted.client, opts({ profileFacts: () => Promise.resolve({ ...shared, lastUsed: true }) }))).success, true);
   });
 
   test("a profile mismatch is not retried on every tab, only after a pause", async () => {
     let clock = 0;
     const { client, fake } = await setup({ pin: PIN, canned: pinnedWorker("someone@else.com") });
-    const deps = opts({ now: () => clock, profileFacts: () => Promise.resolve({ email: "dylan@example.com", emailShared: false, lastUsed: false }) });
+    const deps = opts({ now: () => clock, profileFacts: () => Promise.resolve({ email: "alex@example.com", emailShared: false, lastUsed: false }) });
     assert.equal((await prepareTabGroups(client, deps)).success, false);
     const loads = fake.callsTo("Extensions.loadUnpacked").length;
     clock += 5_000;

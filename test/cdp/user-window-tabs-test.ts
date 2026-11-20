@@ -15,7 +15,7 @@ const userDataDir = (lastUsed: string): string => {
   writeFileSync(join(dir, "Local State"), JSON.stringify({
     profile: {
       last_used: lastUsed,
-      info_cache: { Default: { name: "Dylan", user_name: "d@example.com" }, "Profile 2": { name: "Talcum", user_name: "t@example.com" } },
+      info_cache: { Default: { name: "Alex", user_name: "d@example.com" }, "Profile 2": { name: "Talcum", user_name: "t@example.com" } },
     },
   }));
   return dir;

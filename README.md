@@ -6,8 +6,26 @@
 
 Your profile, your logins, your cookies. The agent reads pages as an accessibility tree with stable
 element handles, fills forms that React won't revert, captures network traffic and console errors,
-searches the web, and drops to raw CDP when the tools run out. 40 tools over a single CDP connection —
-no MCP hop, no second browser, no extra API keys.
+searches the web, and drops to raw CDP when the tools run out. 43 tools over a single CDP connection:
+no MCP hop, no second browser, no extra API keys. 16 of them (the reads, plus setup, scripts and
+recipes) run in parallel; the other 27 change the page or the browser and run one at a time.
+
+## This fork
+
+This repository is a fork of [amankumarsingh77/pi-browser-harness](https://github.com/amankumarsingh77/pi-browser-harness),
+built on its 0.16.0 release. It adds four things:
+
+- **Borrowing an existing tab needs your approval.** `browser_switch_tab` touches a tab the harness did not
+  open only when given the tab's full target ID with `allowUnowned:true`, and only after you approve an
+  interactive prompt that names the tab. A borrowed tab is never added to the harness's tabs and never closed by it.
+- **Agent tabs open in the background of your window.** When the pinned profile is the one Chrome last used,
+  agent tabs open as unselected background tabs in your current window, so Chrome is never relaunched for the
+  profile and the tab you are looking at never changes.
+- **Tab groups are opt-in.** `PI_BROWSER_TAB_GROUPS=1` files each session's tabs under one tab group
+  (`pi · <project> · <id>`). It is off by default.
+- **A taken-over DevTools port is refused.** When the browser answering on the port is not the one that wrote
+  `DevToolsActivePort`, discovery stops with a message telling the agent to ask you instead of attaching,
+  killing or launching a browser.
 
 ---
 
@@ -36,8 +54,10 @@ signed into, this is the one that fits.
 ## Install
 
 ```bash
-pi install npm:pi-browser-harness
+pi install git:github.com/lr00rl/pi-browser-harness
 ```
+
+The npm package `pi-browser-harness` is the upstream release and does not include this fork's additions.
 
 Then enable remote debugging in your browser — either open `chrome://inspect/#remote-debugging`
 (or `brave://inspect`, `edge://inspect`), tick **Discover network targets**, and click **Allow** —
