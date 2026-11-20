@@ -180,9 +180,9 @@ export const COMMANDS = {
     Type.Object({
       url: Type.String(),
       newWindow: Type.Optional(Type.Boolean()),
+      // Opens the target without activating its window or the browser app (Chrome shows it inactive).
       background: Type.Optional(Type.Boolean()),
-      windowId: Type.Optional(Type.Number()),
-      openerId: Type.Optional(Type.String()),
+      // Chrome has no window or opener parameter here; window.open from a page is how a tab joins a chosen window.
     }),
     Type.Object({ targetId: Type.String() }),
   ),
@@ -200,6 +200,13 @@ export const COMMANDS = {
     Type.Object({ targetInfos: Type.Array(TargetInfo) }),
   ),
   "Target.setDiscoverTargets": cmd(Type.Object({ discover: Type.Boolean() }), Empty),
+
+  // Loads an unpacked extension into the browser's default context (the last-used profile). Chrome accepts this over
+  // the remote-debugging connection without --enable-unsafe-extension-debugging; it lasts until Chrome exits.
+  "Extensions.loadUnpacked": cmd(
+    Type.Object({ path: Type.String(), enableInIncognito: Type.Optional(Type.Boolean()) }),
+    Type.Object({ id: Type.String() }),
+  ),
 
   "Browser.getWindowForTarget": cmd(
     Type.Object({ targetId: Type.Optional(Type.String()) }),

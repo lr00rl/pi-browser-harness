@@ -1,4 +1,7 @@
-// `window.open` with userGesture is the only CDP-reachable way into a non-default browser context: createTarget rejects a foreign browserContextId and `openerId` does not inherit the opener's context.
+// `window.open` with userGesture is the only CDP-reachable way to put a tab in a chosen window, and into a non-default
+// browser context: Target.createTarget has no window or opener parameter (it picks the most recently activated window,
+// usually the user's) and rejects a browserContextId that is not the default profile's.
+// Windows are created with background:true so the harness never moves macOS focus away from the user's app.
 
 import { randomUUID } from "node:crypto";
 import type { BrowserClient } from "../client";
@@ -6,6 +9,34 @@ import { type Result, err, ok } from "../util/result";
 import { safeJs } from "../util/js-template";
 import { type CdpError, cdpError } from "./errors";
 import { reconcileOwnership } from "./ownership";
+import { openGroupedTab } from "./tab-group";
+import { listProfiles } from "../profile/list";
+import type { ProfilePin } from "../profile/store";
+
+// Chrome 157's Target.createTarget (chrome/browser/devtools/protocol/target_handler.cc) opens in the last-used
+// profile, puts the tab in that profile's most recently activated window unless newWindow is set, and with
+// background:true uses NEW_BACKGROUND_TAB with kShowWindowInactive: the tab is not selected and the window is not
+// raised. It opens a window of its own only when that profile has none. So when the pinned profile is the last-used
+// one, a plain background createTarget is exactly "a background tab in the user's window", with no seeding and no
+// relaunch. Local State is read each time because the last-used profile changes as the user switches windows.
+export const pinIsLastUsedProfile = async (pin: ProfilePin): Promise<boolean> =>
+  (await listProfiles(pin.userDataDir)).some((p) => p.dir === pin.profileDir && p.lastUsed);
+
+const openBackgroundTabInUserWindow = async (client: BrowserClient): Promise<Result<string, CdpError>> => {
+  const created = await client.session().callBrowser("Target.createTarget", { url: "about:blank", background: true });
+  if (!created.success) return created;
+  // A pinned profile must still match: Local State can lag a profile switch by a moment.
+  const pinnedCtx = client.profileContextId();
+  if (client.profilePin() && pinnedCtx !== undefined) {
+    const info = await client.session().callBrowser("Target.getTargetInfo", { targetId: created.data.targetId });
+    if (info.success && info.data.targetInfo.browserContextId !== undefined && info.data.targetInfo.browserContextId !== pinnedCtx) {
+      await client.session().callBrowser("Target.closeTarget", { targetId: created.data.targetId });
+      return err(cdpError("discovery_failed", "the new tab opened in another profile than the pinned one"));
+    }
+  }
+  client.ownership().add(created.data.targetId);
+  return ok(created.data.targetId);
+};
 
 const SPAWN_DEADLINE_MS = 8_000;
 const SPAWN_POLL_MS = 100;
@@ -72,7 +103,7 @@ const spawnTabViaOpener = async (
   if (opened.data.result.value !== true) {
     return err(cdpError(
       "invalid_response",
-      "the browser blocked window.open in the pinned profile's window — the page may have navigated away; retry, or run /browser-profile to re-seed",
+      "the browser blocked window.open in the harness window — the page may have navigated away; retry, or run /browser-profile to re-seed",
       "Runtime.evaluate",
     ));
   }
@@ -86,7 +117,7 @@ const spawnTabViaOpener = async (
     }
     await new Promise((r) => setTimeout(r, SPAWN_POLL_MS));
   }
-  return err(cdpError("timeout", `the tab opened in the pinned profile did not report back within ${SPAWN_DEADLINE_MS}ms`));
+  return err(cdpError("timeout", `the tab opened in the harness window did not report back within ${SPAWN_DEADLINE_MS}ms`));
 };
 
 const inFlight = new WeakMap<BrowserClient, Promise<Result<HarnessWindow, CdpError>>>();
@@ -126,10 +157,18 @@ const ensureHarnessWindowUncoordinated = async (
     if (harnessWindow && live.has(harnessWindow) && inPinnedProfile(harnessWindow)) {
       return ok({ targetId: harnessWindow, freshlyCreated: false });
     }
-    const survivor = ownership.list().find((id) => live.has(id) && inPinnedProfile(id));
-    if (survivor) {
-      ownership.setHarnessWindow(survivor);
-      return ok({ targetId: survivor, freshlyCreated: false });
+    // Only an owned tab still inside the recorded harness window may stand in for it. An owned tab elsewhere may be a
+    // grouped tab in the user's window: a window.open from it would put the new tab in the user's window.
+    const recordedWindowId = ownership.harnessWindowId();
+    if (recordedWindowId !== undefined) {
+      for (const id of ownership.list()) {
+        if (!live.has(id) || !inPinnedProfile(id)) continue;
+        const win = await client.session().windowId(id);
+        if (win.success && win.data === recordedWindowId) {
+          ownership.setHarnessWindow(id);
+          return ok({ targetId: id, freshlyCreated: false });
+        }
+      }
     }
   }
 
@@ -141,7 +180,7 @@ const ensureHarnessWindowUncoordinated = async (
 };
 
 const createDedicatedWindow = async (client: BrowserClient): Promise<Result<string, CdpError>> => {
-  const created = await client.session().callBrowser("Target.createTarget", { url: "about:blank", newWindow: true });
+  const created = await client.session().callBrowser("Target.createTarget", { url: "about:blank", newWindow: true, background: true });
   if (!created.success) return created;
   const { targetId } = created.data;
   const ownership = client.ownership();
@@ -152,20 +191,42 @@ const createDedicatedWindow = async (client: BrowserClient): Promise<Result<stri
   return ok(targetId);
 };
 
+// The one way a new agent tab is made: a background tab in this session's tab group in the user's window, or, when
+// tab groups are unavailable, a tab in the harness's own background window. The tab is owned either way.
+// Order: an opt-in tab group; else a background tab in the user's own window (the default whenever the pinned
+// profile is the last-used one, or nothing is pinned); else the old dedicated harness window.
+export const openAgentTab = async (client: BrowserClient): Promise<Result<string, CdpError>> => {
+  const grouped = await openGroupedTab(client);
+  if (grouped.success) {
+    client.ownership().add(grouped.data);
+    return grouped;
+  }
+  if (await client.placesTabsInUserWindow()) {
+    const inline = await openBackgroundTabInUserWindow(client);
+    if (inline.success) return inline;
+  }
+  const window = await ensureHarnessWindow(client);
+  if (!window.success) return window;
+  if (window.data.freshlyCreated) return ok(window.data.targetId);
+  return openHarnessTab(client, window.data.targetId);
+};
+
 export const openHarnessTab = async (
   client: BrowserClient,
   openerTargetId: string,
 ): Promise<Result<string, CdpError>> => {
-  const spawned = client.profileContextId()
-    ? await spawnTabViaOpener(client, openerTargetId)
-    : await (async (): Promise<Result<string, CdpError>> => {
-        const created = await client.session().callBrowser("Target.createTarget", {
-          url: "about:blank",
-          openerId: openerTargetId,
-        });
-        if (!created.success) return created;
-        return ok(created.data.targetId);
-      })();
+  let spawned = await spawnTabViaOpener(client, openerTargetId);
+  if (!spawned.success && client.profilePin() === null) {
+    // Unpinned, a background window of its own is an acceptable home for the tab: it still stays out of the user's
+    // windows. With any pin (even one whose context is not resolved yet) createTarget would land in the default
+    // profile, i.e. the wrong account, so the window.open failure stands.
+    const created = await client.session().callBrowser("Target.createTarget", {
+      url: "about:blank",
+      newWindow: true,
+      background: true,
+    });
+    if (created.success) spawned = ok(created.data.targetId);
+  }
   if (!spawned.success) return spawned;
   client.ownership().add(spawned.data);
   return ok(spawned.data);

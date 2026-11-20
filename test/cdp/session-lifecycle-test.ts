@@ -39,7 +39,87 @@ const consoleEvent = (sessionId: string, text: string) => ({
 const detachesFor = (stub: { calls: ReadonlyArray<{ method: string; params: Record<string, unknown> }> }): unknown[] =>
   stub.calls.filter((c) => c.method === "Target.detachFromTarget").map((c) => c.params["sessionId"]);
 
+describe("CdpSession harness-window adoption", () => {
+  const WINDOW_MATES: Canned = {
+    ...TWO_PAGES,
+    "Target.getTargets": ok({
+      targetInfos: [
+        { targetId: "t1", type: "page", title: "Harness", url: "about:blank" },
+        { targetId: "popup", type: "page", title: "Popup", url: "https://popup.test/", openerId: "t1" },
+        { targetId: "grandchild", type: "page", title: "Child", url: "https://child.test/", openerId: "popup" },
+        { targetId: "stranger", type: "page", title: "Agent tab", url: "https://agent.test/" },
+        { targetId: "foreign-child", type: "page", title: "Agent child", url: "https://agent.test/2", openerId: "stranger" },
+      ],
+    }),
+  };
+
+  test("adopts window-mates opened by an owned tab, transitively, and leaves strangers alone", async () => {
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["t1"], harnessWindowTargetId: "t1" });
+    await attached(WINDOW_MATES, ownership);
+    assert.deepEqual([...ownership.list()].sort(), ["grandchild", "popup", "t1"]);
+    assert.equal(ownership.has("stranger"), false, "a tab another agent or the user put in the window is not adopted");
+    assert.equal(ownership.has("foreign-child"), false, "a stranger's own popups are not adopted either");
+  });
+
+  test("a tab already owned stays owned across a reattach even when Chrome reports no opener for it", async () => {
+    // A harness tab that navigated to a COOP page (or was opened noopener) loses its openerId; ownership was recorded
+    // when the harness opened it, so it is neither dropped nor left behind at shutdown.
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["t1", "stranger"] });
+    const { session } = await attached(WINDOW_MATES, ownership);
+    await session.attachFirstPage();
+    assert.equal(ownership.has("stranger"), true);
+  });
+
+  test("owned tabs in the user's window (a tab group) never make that window the harness window", async () => {
+    // "grouped" is an owned agent tab in the user's window 1; the user opens a link from it ("user-popup"). With no
+    // recorded harness window, nothing is adopted: closing owned tabs at shutdown must not close the user's tab.
+    const canned: Canned = {
+      ...TWO_PAGES,
+      "Target.getTargets": ok({
+        targetInfos: [
+          { targetId: "grouped", type: "page", title: "Agent", url: "https://agent.test/" },
+          { targetId: "user-tab", type: "page", title: "Mine", url: "https://mine.test/" },
+          { targetId: "user-popup", type: "page", title: "Link", url: "https://link.test/", openerId: "grouped" },
+        ],
+      }),
+      "Browser.getWindowForTarget": ok({ windowId: 1 }),
+    };
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["grouped"] });
+    await attached(canned, ownership);
+    assert.deepEqual(ownership.list(), ["grouped"]);
+    assert.equal(ownership.harnessWindowId(), undefined, "the user's window is not recorded as the harness window");
+    assert.equal(ownership.harnessWindow(), undefined);
+  });
+
+  test("a recorded harness window that no longer exists is forgotten", async () => {
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["t1"], harnessWindowId: 99 });
+    await attached(TWO_PAGES, ownership);
+    assert.equal(ownership.harnessWindowId(), undefined);
+  });
+
+  test("with nothing owned alive, a fresh harness window is created in the background", async () => {
+    const stub = createStubTransport({ ...TWO_PAGES, "Target.createTarget": ok({ targetId: "fresh" }) });
+    const session = createCdpSession(stub.transport, createOwnershipRegistry({ ownedTargetIds: ["gone"] }));
+    const first = await session.attachFirstPage();
+    assert.equal(first.success, true);
+    assert.deepEqual(
+      stub.calls.filter((c) => c.method === "Target.createTarget").map((c) => c.params),
+      [{ url: "about:blank", newWindow: true, background: true }],
+    );
+  });
+});
+
 describe("CdpSession re-attach", () => {
+  test("borrowed tabs are not adopted when reconnecting the harness window", async () => {
+    const ownership = createOwnershipRegistry({ ownedTargetIds: ["t1"] });
+    ownership.borrow("t2");
+    const { session } = await attached(TWO_PAGES, ownership);
+
+    assert.equal(ownership.has("t2"), false);
+    await session.attachFirstPage();
+    assert.equal(ownership.has("t2"), false);
+  });
+
   test("re-attaching the same target detaches the old session only after the new one is live", async () => {
     const { stub, session } = await attached(TWO_PAGES, createOwnershipRegistry({ ownedTargetIds: ["t1"] }));
     const again = await session.attachFirstPage();

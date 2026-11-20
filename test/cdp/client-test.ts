@@ -25,7 +25,7 @@ const started = async (canned: Canned = {}, closeConfirmMs?: number) => {
     namespace: "test",
     transport: stub.transport,
     remote: { cdpUrl: "ws://127.0.0.1:1/devtools/browser/abc", browserId: "abc" },
-    initialOwnership: { ownedTargetIds: ["t1"] },
+    initialOwnership: { ownedTargetIds: ["t1"], harnessWindowTargetId: "t1" },
     ...(closeConfirmMs !== undefined ? { closeConfirmMs } : {}),
   });
   const r = await client.start();
@@ -55,6 +55,44 @@ describe("BrowserClient.pageInfo", () => {
   });
 });
 
+describe("BrowserClient.switchTab", () => {
+  test("does not decorate a borrowed tab", async () => {
+    const { stub, client } = await started({
+      "Browser.getWindowForTarget": [ok({ windowId: 7 }), ok({ windowId: 8 })],
+    });
+    stub.calls.length = 0;
+
+    const switched = await client.switchTab("t2");
+
+    assert.equal(switched.success, true);
+    assert.equal(stub.calls.some((call) => call.method === "Runtime.evaluate"), false);
+    assert.equal(stub.calls.some((call) => call.method === "Target.activateTarget"), false, "the user's visible tab is left alone");
+  });
+
+  test("an owned tab outside a recorded harness window is attached without being selected", async () => {
+    // With no harness window on record an owned tab may sit in the user's window (a tab group); selecting it would
+    // change the tab the user is looking at.
+    const { stub, client } = await started();
+    client.ownership().setHarnessWindowId(undefined);
+    client.ownership().setHarnessWindow(undefined);
+    stub.calls.length = 0;
+    const switched = await client.switchTab("t1");
+    assert.equal(switched.success, true);
+    assert.equal(stub.calls.some((call) => call.method === "Target.activateTarget"), false);
+  });
+
+  test("decorates an owned tab", async () => {
+    const { stub, client } = await started();
+    stub.calls.length = 0;
+
+    const switched = await client.switchTab("t1");
+
+    assert.equal(switched.success, true);
+    assert.equal(stub.calls.filter((call) => call.method === "Runtime.evaluate").length, 1);
+    assert.deepEqual(stub.calls.filter((call) => call.method === "Target.activateTarget").map((call) => call.params), [{ targetId: "t1" }]);
+  });
+});
+
 describe("BrowserClient.detach", () => {
   test("detaches every tracked session, not only the current one", async () => {
     const { stub, client } = await started();
@@ -71,7 +109,8 @@ describe("BrowserClient.detach", () => {
 
 describe("BrowserClient.ensureAlive", () => {
   test("concurrent callers share one in-flight check", async () => {
-    const { stub, client } = await started();
+    // t2 shares t1's window but was not opened by it, so it is not adopted; the restart opens a fresh harness window.
+    const { stub, client } = await started({ "Target.createTarget": ok({ targetId: "t3" }) });
     // Forget the current tab so the next ensureAlive has to restart, which attaches again.
     stub.emit({ method: "Target.targetDestroyed", params: { targetId: "t1" } });
     await flush();
