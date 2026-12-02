@@ -50,6 +50,38 @@ const SENTINEL_HTML = (token: string): string =>
   `<!doctype html><meta charset="utf-8"><title>${token}</title>` +
   `<body style="font:14px system-ui;padding:2rem;color:#555">pi browser harness — opening this profile…</body>`;
 
+// The exit code of a launcher that has exited, or exits within `ms`; null when it is still running. exitCode is read
+// first, so a launcher that exited while spawnDetached waited for its 'spawn' event is not missed.
+const exitCodeWithin = (child: ChildProcess, ms: number): Promise<number | null> => {
+  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+  return new Promise((resolve) => {
+    // The timer stays referenced: the launcher is unref'd, so this wait is what keeps the event loop alive for its exit.
+    const timer = setTimeout(() => { resolve(null); }, ms);
+    child.once("exit", (code) => { clearTimeout(timer); resolve(code); });
+  });
+};
+
+// Starts the browser detached from pi, so it outlives the session that opened it.
+const spawnDetached = async (exePath: string, args: ReadonlyArray<string>): Promise<Result<ChildProcess, string>> => {
+  let child: ChildProcess;
+  try {
+    child = spawn(exePath, [...args], { detached: true, stdio: "ignore" });
+  } catch (e) {
+    return err(`could not launch ${exePath}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // spawn() reports a bad binary asynchronously as an 'error' event rather than throwing; unhandled, an ENOENT looked like the 15s sentinel timeout.
+  const spawnFailure = await new Promise<string | undefined>((resolve) => {
+    child.once("spawn", () => { resolve(undefined); });
+    child.once("error", (e: Error) => { resolve(e.message); });
+  });
+  // A later 'error' event with no listener would throw, so keep one attached for the detached launcher's lifetime.
+  child.on("error", () => undefined);
+  child.unref();
+
+  return spawnFailure ? err(`could not launch ${exePath}: ${spawnFailure}`) : ok(child);
+};
+
 export const openProfileWindow = async (
   req: ProfileWindowRequest,
 ): Promise<Result<ProfileWindowHandle, string>> => {
@@ -69,42 +101,17 @@ export const openProfileWindow = async (
   const discardSentinel = (): Promise<void> => rm(file, { force: true }).catch(() => undefined);
 
   const launch = launchCommand(req.exePath, args);
-  let child: ChildProcess;
-  try {
-    child = spawn(launch.command, [...launch.args], { detached: true, stdio: "ignore" });
-  } catch (e) {
+  const spawned = await spawnDetached(launch.command, launch.args);
+  if (!spawned.success) {
     await discardSentinel();
-    return err(`could not launch ${req.exePath}: ${e instanceof Error ? e.message : String(e)}`);
+    return spawned;
   }
-  // Listened for before anything is awaited, so a fast `open` cannot exit unobserved.
-  const exited = new Promise<number | null>((resolve) => {
-    child.once("exit", (code) => { resolve(code); });
-  });
-
-  // spawn() reports a bad binary asynchronously as an 'error' event rather than throwing; unhandled, an ENOENT looked like the 15s sentinel timeout.
-  const spawnFailure = await new Promise<string | undefined>((resolve) => {
-    child.once("spawn", () => { resolve(undefined); });
-    child.once("error", (e: Error) => { resolve(e.message); });
-  });
-  // A later 'error' event with no listener would throw, so keep one attached for the detached launcher's lifetime.
-  child.on("error", () => undefined);
-  child.unref();
-
-  if (spawnFailure) {
-    await discardSentinel();
-    return err(`could not launch ${req.exePath}: ${spawnFailure}`);
-  }
+  const child = spawned.data;
 
   // Through `open`, a missing bundle or a LaunchServices refusal shows up only as the exit code; without this check it
   // looked like the 15s sentinel timeout. A launcher still running at the deadline is left to the sentinel poll.
   if (launch.command === "open") {
-    // The timer stays referenced: the launcher is unref'd, so this wait is what keeps the event loop alive for its exit.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const code = await Promise.race([
-      exited,
-      new Promise<null>((resolve) => { timer = setTimeout(() => { resolve(null); }, OPEN_EXIT_WAIT_MS); }),
-    ]);
-    clearTimeout(timer);
+    const code = await exitCodeWithin(child, OPEN_EXIT_WAIT_MS);
     if (code !== null && code !== 0) {
       await discardSentinel();
       return err(`could not launch ${req.exePath}: \`open -g\` exited with code ${code}`);
@@ -127,4 +134,18 @@ export const openProfileWindow = async (
       }
     },
   });
+};
+
+export type BrowserLaunchRequest = {
+  readonly exePath: string;
+  readonly profileDir?: string;
+};
+
+export const browserLaunchArgs = (req: BrowserLaunchRequest): ReadonlyArray<string> =>
+  req.profileDir === undefined ? [] : [`--profile-directory=${req.profileDir}`];
+
+// Opens a browser that is not running. No --user-data-dir and no debugging flag: it starts as the user's own browser, with whatever remote-debugging setting they left it in.
+export const launchBrowser = async (req: BrowserLaunchRequest): Promise<Result<void, string>> => {
+  const spawned = await spawnDetached(req.exePath, browserLaunchArgs(req));
+  return spawned.success ? ok(undefined) : spawned;
 };

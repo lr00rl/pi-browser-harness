@@ -13,6 +13,7 @@ import { type Component, Text } from "@mariozechner/pi-tui";
 import { daemonSocketMayExist } from "../daemon/spawn";
 import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "./result";
+import { type ToolForeground, showTabIfHidden } from "./foreground";
 
 // Details are stored by pi as JSON and handed back on replay, so a renderer only ever reads them.
 export type DeepReadonly<T> = T extends ReadonlyArray<infer U>
@@ -94,6 +95,9 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
   readonly renderResult?: (result: AgentToolResult<DetailsOf<D>>, expanded: boolean, theme: Theme) => Component;
   readonly concurrency: ToolConcurrency;
   readonly ensureAlive?: boolean;
+  // Set when the tool needs the tab on screen. In background mode a hidden tab is brought forward before the
+  // handler runs; otherwise it has no effect. See ./foreground.ts.
+  readonly foreground?: ToolForeground;
 };
 
 // The schema-erased view of a tool. Everything that depends on S or D (handler, renderers, the details
@@ -101,7 +105,7 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
 // needed to hold tools of different schemas in one list.
 export type BrowserTool = Pick<
   BrowserToolDefinition<TSchema>,
-  "name" | "label" | "description" | "promptSnippet" | "promptGuidelines" | "concurrency" | "ensureAlive"
+  "name" | "label" | "description" | "promptSnippet" | "promptGuidelines" | "concurrency" | "ensureAlive" | "foreground"
 > & {
   readonly register: (pi: Pick<ExtensionAPI, "registerTool">, client: BrowserClient) => void;
 };
@@ -179,6 +183,17 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     if (signal?.aborted) {
       release();
       return err({ kind: "invalid_state", message: "Tool execution aborted before entering serialized lane" });
+    }
+  }
+  if (def.foreground !== undefined) {
+    const shown = await showTabIfHidden(client);
+    if (!shown.success) {
+      release?.();
+      return err({
+        kind: shown.error.kind === "timeout" ? "timeout" : "cdp_error",
+        message: shown.error.message,
+        details: { method: "Page.bringToFront" },
+      });
     }
   }
   const finish = await callObserver?.({ name: def.name, concurrency: def.concurrency, args, client }).catch(() => undefined);

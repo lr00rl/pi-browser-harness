@@ -9,6 +9,7 @@ import { cdpError } from "../../src/cdp/errors";
 import type { HandlerContext } from "../../src/util/tool";
 import { asRecord } from "../../src/util/guards";
 import { err, ok } from "../../src/util/result";
+import { withBackgroundOff } from "../helpers/never-activate";
 
 const URL = "https://example.test/next";
 const ONE_TAB: ReadonlyArray<TabInfo> = [{ targetId: "t1", title: "Fake", url: "https://example.test/", owned: true }];
@@ -182,6 +183,17 @@ describe("browser_open_urls", () => {
     });
     assert.deepEqual(seen, ["Opening URLs… 1/2 navigated", "Opening URLs… 2/2 navigated"]);
     assert.equal(fake.client.owns("t2") && fake.client.owns("t3"), true);
+  });
+
+  // In this fork tabs open in the background whatever the mode; /browser-background off only lets a tool that needs a
+  // painted page bring a hidden tab forward. The only activation is inside the harness's own background window.
+  test("with background mode off the tabs still open from inside the harness window, never through createTarget", async () => {
+    const fake = await opening();
+    const r = await withBackgroundOff(() => openUrlsTool.handler({ urls: [A, B] }, handlerContext(fake.client)));
+    assert.equal(r.success, true);
+    assert.equal(fake.callsTo("Target.createTarget").length, 0);
+    assert.deepEqual(fake.callsTo("Target.activateTarget").map((c) => c.params), [{ targetId: "t3" }]);
+    assert.deepEqual(fake.callsTo("Page.navigate").map((c) => c.params["url"]), [A, B]);
   });
 
   test("the title marker is applied only after the document reports complete", async () => {

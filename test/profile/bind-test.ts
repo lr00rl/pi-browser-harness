@@ -8,6 +8,7 @@ import type { ProfileWindowRequest } from "../../src/profile/launch";
 import { cdpError } from "../../src/cdp/errors";
 import { err, ok } from "../../src/util/result";
 import { createFakeClient, type Canned, type FakeClient } from "../domains/fake-client";
+import { underNeverActivate } from "../helpers/never-activate";
 
 const pin: ProfilePin = {
   userDataDir: "/home/u/.config/google-chrome",
@@ -198,6 +199,24 @@ describe("seedProfileWindow", () => {
     assert.ok(r.success, "a failed reset does not fail the seed");
     assert.equal(s.fake.callsTo("Page.navigate").length, 0);
     assert.equal(s.cleanups(), 1);
+  });
+
+  test("background mode does not change seeding: the profile window is launched as usual", async () => {
+    const s = await seeded({
+      canned: {
+        "Target.getTargets": [
+          ok({ targetInfos: [page("t1", "https://example.test/")] }),
+          ok({ targetInfos: [page("t1", "https://example.test/"), page("seed", SENTINEL, "ctx-9")] }),
+        ],
+        "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s-seed" })],
+        "Browser.getWindowForTarget": [ok({ windowId: 7 }), ok({ windowId: 42 })],
+      },
+    });
+    const r = await underNeverActivate(() => seedProfileWindow(s.client, pin, s.deps));
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.equal(r.data, "seed");
+    assert.deepEqual(s.launches, [{ exePath: EXE, profileDir: "Profile 1" }]);
+    assert.deepEqual(s.contexts, ["ctx-9"]);
   });
 
   test("no browser executable is a discovery failure with the manual fallback", async () => {

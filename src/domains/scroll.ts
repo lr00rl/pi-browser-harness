@@ -32,6 +32,7 @@ export const scrollTool = defineBrowserTool({
   ],
   parameters: ScrollArgs,
   concurrency: "serialized",
+  foreground: "rendered",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const info = fromClient(await client.pageInfo(), "pageInfo");
     if (!info.success) return info;

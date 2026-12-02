@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { ensureHarnessWindow, openHarnessTab } from "../../src/cdp/target-factory";
+import { ensureHarnessWindow, openAgentTab, openHarnessTab } from "../../src/cdp/target-factory";
 import { createCdpSession } from "../../src/cdp/session";
 import { cdpError, type CdpError } from "../../src/cdp/errors";
 import type { BrowserClient } from "../../src/client";
@@ -9,6 +9,7 @@ import type { ProfilePin } from "../../src/profile/store";
 import { type Result, err, ok } from "../../src/util/result";
 import { asString } from "../../src/util/guards";
 import { type Canned, type FakeClient, type RecordedCall, createFakeClient } from "../domains/fake-client";
+import { underNeverActivate } from "../helpers/never-activate";
 
 type TargetRow = {
   readonly targetId: string;
@@ -233,6 +234,19 @@ describe("ensureHarnessWindow", () => {
   });
 });
 
+describe("ensureHarnessWindow under background mode", () => {
+  test("the dedicated window is created in the background", async () => {
+    const h = await harness(
+      { ...targets({ targetId: "stranger" }), "Target.createTarget": ok({ targetId: "fresh" }), "Browser.getWindowForTarget": ok({ windowId: 42 }) },
+      {},
+      ["gone"],
+    );
+    const r = await underNeverActivate(() => ensureHarnessWindow(h.client));
+    assert.deepEqual(r, ok({ targetId: "fresh", freshlyCreated: true }));
+    assert.deepEqual(createCalls(h.fake).map((c) => c.params), [{ url: "about:blank", newWindow: true, background: true }]);
+  });
+});
+
 describe("openHarnessTab", () => {
   // Target.createTarget has no opener or window parameter (it lands in the last activated window, usually the
   // user's), so even without a pinned profile the tab is opened by window.open in the harness window.
@@ -334,6 +348,25 @@ describe("openHarnessTab", () => {
     assert.equal(createCalls(h.fake).length, 0, "no bare createTarget in a pinned profile");
     assert.equal(h.fake.callsTo("Target.detachFromTarget").length, 0, "a tracked session is not detached");
     assert.equal(h.fake.ownership.has("spawned"), true);
+  });
+
+  // This fork opens a pinned profile's background tab one level up, in openAgentTab (a background createTarget in the
+  // user's window, see test/cdp/user-window-tabs-test.ts), and never takes createTarget's opener path in openHarnessTab.
+  test("a background tab that landed in another profile than the pinned one is closed, never kept", async () => {
+    const h = await harness(
+      {
+        "Target.createTarget": ok({ targetId: "stray" }),
+        "Target.getTargetInfo": ok({ targetInfo: { targetId: "stray", type: "page", title: "", url: "about:blank", browserContextId: "other" } }),
+        "Target.closeTarget": ok({ success: true }),
+      },
+      { profilePin: pin, profileContextId: "ctx" },
+    );
+    const client: BrowserClient = { ...h.client, placesTabsInUserWindow: () => Promise.resolve(true) };
+    const r = await openAgentTab(client);
+    assert.deepEqual(h.fake.callsTo("Target.closeTarget").map((c) => c.params), [{ targetId: "stray" }]);
+    assert.deepEqual(createCalls(h.fake).map((c) => c.params)[0], { url: "about:blank", background: true });
+    assert.notDeepEqual(r, ok("stray"), "the stray tab is not handed back as the new tab");
+    assert.equal(h.fake.ownership.has("stray"), false);
   });
 
   test("with a profile context, a blocked window.open is reported as invalid_response and nothing is owned", async () => {

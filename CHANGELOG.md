@@ -2,6 +2,62 @@
 
 All notable changes to pi-browser-harness will be documented in this file.
 
+## 0.19.2 — 2026-11-14
+
+### Fixed
+
+- **Aborting `browser_run_script` stops the script.** A timeout or cancel used to stop only the wait: the script kept running and kept driving the tab, so a scraping loop the agent thought was cancelled navigated on in the background while new runs started, and one tab's renderer could grow past 5 GB. Now the script's `daemon` is cut off when the run ends: every later browser call throws, a call in flight at the abort rejects, and a navigate loop stops at its next call. Release handles it was given (such as a `mutationMutex()` release) keep working, so cleanup in a `finally` still runs.
+- **One `browser_run_script` at a time per browser session.** Scripts share the session's current tab, so two loops could fight over it. A second run while one is going is refused with `invalid_state`, saying how long the first has been running.
+- **A cancel that lands while the script file is being read is honoured.** It used to be missed, and the run waited out its whole timeout; now it returns at once without running the script.
+
+## 0.19.1 — 2026-11-13
+
+### Fixed
+
+- **Background mode no longer makes anything fail.** With a profile pinned, connecting failed with "opening a window in … launches the browser in the foreground, and background mode is on", and `browser_click`, `browser_drag_and_drop`, a scroll of a hidden tab and a second tab in a pinned profile were refused. Background mode now never changes what a tool does: it keeps the browser in the background wherever that costs nothing, and when a tool needs the page on screen it brings it forward exactly as it would with the mode off. Connecting, and opening a browser that is closed, behave as they do with the mode off.
+- **A tab in a pinned profile opens in the background when it can.** When the pinned profile's window was the last one used, the tab is created without raising anything, and it is checked to have landed in that profile.
+
+### Removed
+
+- **The `policy` error kind**, added in 0.18.0. Nothing is refused any more, so nothing produces it.
+
+## 0.19.0 — 2026-11-13
+
+### Changed
+
+- **Background mode is now a setting inside pi: `/browser-background`.** Run it and pick On or Off, or pass `on` / `off`. The choice is saved next to the profile selection in `browser-harness.json`, applies at once and to every later session, and shows in `/browser-status`. It is still off by default. What background mode does is unchanged from 0.18.0.
+- **Refusals now say "background mode" and point at the command.** A tool refused in background mode tells you to run `/browser-background` to turn it off.
+
+### Removed
+
+- **The `--browser-never-activate` flag and the `BH_NEVER_ACTIVATE` variable**, added in 0.18.0. Neither is read any more; use `/browser-background on` instead.
+
+## 0.18.0 — 2026-11-13
+
+### Added
+
+- **`--browser-never-activate` keeps the browser in the background (#58).** Off by default. With the flag (or `BH_NEVER_ACTIVATE=1`) the harness creates its window and tabs in the background, switches tabs without showing them, and no longer activates the last tab `browser_open_urls` opened or brings a tab forward to scroll it. Reading, navigating, typing and key presses work on a background tab.
+- **Tools that cannot work without the foreground are refused, not faked.** Under the policy `browser_click` and `browser_drag_and_drop` are always refused (a real mouse press makes Chrome raise its window), `browser_scroll` is refused on a tab its window is not showing (Chrome drops trusted wheel input there), and a window or second tab in a pinned profile is refused rather than opened in another profile. Each refusal sends nothing to the page and fails with the new `policy` error kind, naming the alternative and how to turn the policy off. A timeout on a background tab now says that is the likely cause.
+- **`foreground` on a tool definition.** A tool declares `"raises"` or `"rendered"` and the policy is enforced in one place, so a tool from another extension is covered the same way.
+
+### Fixed
+
+- **A second daemon can no longer take over a live daemon's socket (#56).** The daemon removed the socket path before every listen, so two sessions starting together each got a daemon: earlier clients stayed on the first, later ones reached the second, and each opened its own Chrome connection and "Allow remote debugging" prompt. When the first one stopped it removed the second one's socket too, leaving a daemon nothing could reach. The daemon now binds without removing anything, and a path that is already taken is only replaced when a connect to it is refused. Starting daemons take a short startup lock for that whole step, so two of them cannot reap the same stale socket and then each other's. A daemon that finds another one running exits and leaves it alone.
+- **The client no longer deletes the daemon socket.** A daemon that took more than two seconds to answer the liveness probe had its socket removed by the client that was asking. The probe is now read-only; a socket left behind by a killed daemon is cleaned up by the next daemon as it starts.
+- **The daemon no longer reports Chrome as connected before Chrome has answered anything (#57).** The connection was marked open the moment the WebSocket opened, so a browser that accepted the socket but was not serving CDP yet looked connected: tool calls failed with `Timeout after 10000ms` and the attempt's five-minute limit was switched off, leaving it "connected" indefinitely. The attempt now stays pending until Chrome answers the daemon's first command. Until then tools get the existing "a connection attempt has been waiting… accept the Allow prompt" message, a late answer completes the same attempt without a second WebSocket (so no second prompt), and no answer within the limit fails the attempt and starts the usual cooldown.
+
+## 0.17.0 — 2026-11-09
+
+### Added
+
+- **`/browser-setup` can open a closed browser.** With no browser running, an interactive setup asks "Open Chrome?" and, on yes, starts it and carries on once its DevTools endpoint answers. Without a UI it opens the browser unasked only when a profile is pinned. It never opens one when `BU_CDP_WS` is set, when a Linux session has no display, when several browsers are installed and none is pinned, or when the pin belongs to a beta, dev or canary build.
+
+### Fixed
+
+- **`/browser-setup` connects to a browser that is not on this machine (#54, #41).** Setup refused with "No browser instance running" unless a browser process existed locally, before it ever tried the DevTools endpoint, so pi in WSL2 with the browser on Windows, a browser behind an SSH tunnel, and `BU_CDP_WS` itself all failed. Setup now decides once where the browser is (`src/browser-location.ts`): a reachable endpoint is enough to proceed, and the local process scan only shapes the error and gates local-only features. With no browser anywhere the error is now "No browser found" and names the remote options.
+- **A saved profile pin no longer breaks a remote browser.** A pin is applied by launching this machine's browser, which failed the connection (or could open a different browser) when the connected one was elsewhere. The pin is suspended, not cleared, while the browser is remote, and `/browser-profile` says profiles can't be listed from here instead of offering another browser's.
+- **A browser on a fallback port no longer waits behind a stale port file.** When every `DevToolsActivePort` file on disk belonged to a browser that had closed, discovery polled those dead ports for 30s before trying port 9222. It now tries the fallback ports first in that case.
+
 ## 0.16.0 — 2026-11-07
 
 ### Added

@@ -398,6 +398,12 @@ Scripts must live under the OS temp dir, the cwd, or `BH_SCRIPT_DIR`, and every 
 mandatory timeout (60s default, 600s max). They land on disk first, so they're reviewable and
 re-runnable.
 
+When a run times out or is cancelled, its `daemon` is cut off: every later browser call throws, so a
+navigate loop stops at its next call instead of running on in the background. Release handles it was
+given (such as a `mutationMutex()` release) keep working, so cleanup in a `finally` still runs. Scripts
+share the session's current tab, so only one runs at a time; a second `browser_run_script` is refused
+until the first ends.
+
 ### Contributing tools from another pi extension
 
 Another extension can add its own `browser_*` tools to this harness. Contributed tools share the
@@ -491,7 +497,8 @@ listed with each.
 |---|---|
 | `/browser-setup` | Connect pi to your browser. Run once; idempotent. |
 | `/browser-profile` | Pick which browser profile the agent works in. Remembered across sessions. |
-| `/browser-status` | Connection state, selected profile, and current page. |
+| `/browser-background` | On by default in this fork: the browser is never brought forward. `off` lets a tool that needs the page on screen bring a hidden tab forward. Remembered across sessions. See [Working in the background](#working-in-the-background). |
+| `/browser-status` | Connection state, selected profile, background mode, and current page. |
 | `/browser-reload-daemon` | Force a client restart. Rarely needed — the transport reconnects on its own. |
 | `/browser-recipe` | Replay a saved recipe: `/browser-recipe NAME key=value`. No name lists recipes. |
 
@@ -499,7 +506,7 @@ listed with each.
 |---|---|
 | `--browser-namespace <name>` | Override the session namespace (default: auto-generated). |
 | `--browser-debug-clicks` | Save annotated click screenshots for debugging. Equivalent to `BH_DEBUG_CLICKS=1`. |
-| `BU_CDP_WS` | Attach to a remote browser by WebSocket URL instead of discovering a local one. The daemon reads this when it starts, so stop a running daemon first. |
+| `BU_CDP_WS` | Attach to a browser by WebSocket URL instead of discovering one. The daemon reads this when it starts, so stop a running daemon first. |
 | `BH_DEBUG_CLICKS` | Same as `--browser-debug-clicks`. |
 | `BU_CDP_PORTS` | Extra ports to probe during CDP discovery, beyond 9222. |
 | `BH_SCRIPT_DIR` | Additional directory `browser_run_script` will accept paths from. |
@@ -546,12 +553,70 @@ rather than being copied into the browser prompt.
 
 ---
 
+### When the browser is closed
+
+If no browser is running, `/browser-setup` can open one for you:
+
+- **Interactive session.** Setup asks "Open Chrome?" first. Your windows and tabs come back as you left them.
+- **No UI (print mode, CI).** Setup opens the browser without asking only when a profile is pinned
+  (`/browser-profile`), because the pin already says which browser and profile to use.
+
+Setup never opens a browser when `BU_CDP_WS` is set, when a Linux session has no display, or when
+several browsers are installed and no profile is pinned (it will not guess). Opening the browser does
+not turn remote debugging on: if you have never enabled it, setup opens the browser and then shows
+the usual `chrome://inspect/#remote-debugging` instructions.
+
+### Browser on another machine
+
+The browser does not have to run on the machine pi runs on. `/browser-setup` connects to any DevTools
+endpoint it can reach, which covers pi in WSL2 driving a browser on the Windows host, a browser behind
+an SSH tunnel, and a browser in a container.
+
+- **Port on loopback.** Make the browser's DevTools port answer on `127.0.0.1:9222` where pi runs.
+  Setup finds it with no configuration; add other ports with `BU_CDP_PORTS`.
+  - SSH: forward the port with `-L 9222:127.0.0.1:9222`.
+  - WSL2: the Windows host's localhost is reachable from WSL only with mirrored networking
+    (`networkingMode=mirrored` in `.wslconfig`). With the default NAT networking, forward the port
+    yourself or use `BU_CDP_WS`. Check with `curl http://127.0.0.1:9222/json/version` from WSL.
+- **Explicit endpoint.** Set `BU_CDP_WS` to the browser's WebSocket URL (the `webSocketDebuggerUrl`
+  from `http://<host>:<port>/json/version`).
+
+`BU_CDP_WS` and `BU_CDP_PORTS` are the only endpoint variables read. Profile selection
+(`/browser-profile`) is unavailable for a browser on another machine, because its profiles are on
+that machine's disk; the agent works in whichever window is focused.
+
+### Working in the background
+
+In this fork background mode is **on by default**: the harness never brings Chrome, one of its windows
+or one of its tabs to the front. Agent tabs are opened in the background (see
+"Staying out of your way" under [Concurrency and isolation](#concurrency-and-isolation)), and every tool is sent to the tab
+as it is, hidden or not. `/browser-status` shows the setting.
+
+`/browser-background off` is an escape hatch for a page that misbehaves while its tab is hidden. With it
+off, a tool that needs the page on screen brings a hidden agent tab forward first, which takes focus. Tabs
+are still created in the background either way. `/browser-background on` restores the default; the choice
+is saved with your profile selection and applies to every later session.
+
+| What the agent does | Background mode on (default) | Background mode off |
+|---|---|---|
+| Opens a tab or the harness window | Background, never selected in your window | Same |
+| `browser_switch_tab` | Attaches without selecting a tab in your window | Same |
+| Reads, navigates, types, presses keys | Works on the hidden tab | Same |
+| `browser_click`, `browser_drag_and_drop`, a screenshot | Sent to the hidden tab as it is | A hidden tab is brought forward first |
+| `browser_scroll` | Wheel on a visible tab; a hidden tab is scrolled from inside the page | A hidden tab is brought forward, then wheeled |
+
+Measured on Chrome 157 on macOS: clicks, typing and screenshots on a hidden or background tab neither
+raised Chrome nor failed, and only wheel input did not reach a hidden tab. Upstream reports that on
+Chrome 153 on Linux a press raises Chrome and a never-shown tab's capture does not return; if you see
+either, turn background mode off for that task.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | `DevToolsActivePort not found` | Open `chrome://inspect/#remote-debugging`, tick **Discover network targets**, click **Allow**. Or relaunch with `--remote-debugging-port=9222`. |
-| `No browser instance running` | Chrome/Brave/Edge isn't open, or only helper processes remain. Open the browser, then `/browser-setup`. |
+| `No browser found` | No browser process on this machine and nothing answering on the DevTools port. Open Chrome/Brave/Edge, then `/browser-setup`. For a browser on another machine, see [Browser on another machine](#browser-on-another-machine). Setup offers to open a closed browser itself; see [When the browser is closed](#when-the-browser-is-closed) for when it does not. |
+| `Opened <browser>, but it did not start` | Setup launched the browser but nothing came up within 15s (often no display). Open it yourself, then `/browser-setup`. |
 | `Browser harness not initialized` | Run `/browser-setup` — or let the agent call `browser_setup` itself. |
 | `ref is stale` | The page re-rendered. Re-run `browser_snapshot` for fresh refs. |
 | Page looks loaded but content is missing | SPA still rendering. Use `browser_wait_for({ selector })`, not a fixed sleep. |

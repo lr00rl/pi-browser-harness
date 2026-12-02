@@ -72,6 +72,18 @@ describe("CdpSession.switchTo domain enablement", () => {
     assert.equal(last.sessionId, "s1");
   });
 
+  // In this fork the caller decides activation (client.switchTab passes activate:false for a tab in the user's window).
+  test("a switch with activate:false is logical: the tab is attached and made current without being activated", async () => {
+    const { stub, session } = await twoTabSession();
+    const switched = await session.switchTo("t2", { activate: false });
+    assert.equal(switched.success, true);
+    assert.equal(stub.calls.some((c) => c.method === "Target.activateTarget"), false);
+    assert.deepEqual(session.current(), { targetId: "t2", sessionId: "s2" });
+    assert.deepEqual(enablesFor(stub, "s2").sort(), ENABLED_DOMAINS.map((d) => `${d}.enable`).sort());
+    await session.call("Runtime.evaluate", { expression: "1" });
+    assert.equal(stub.calls.at(-1)?.sessionId, "s2", "calls go to the tab that was switched to");
+  });
+
   test("a failed activateTarget leaves the current tab unchanged", async () => {
     const stub = createStubTransport({
       "Target.setDiscoverTargets": ok({}),
