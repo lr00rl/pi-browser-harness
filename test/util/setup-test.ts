@@ -1,4 +1,5 @@
 import { test, describe, before, after } from "node:test";
+import { noPortFileError } from "../../src/cdp/discovery";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,6 +152,17 @@ describe("performSetup", () => {
     assert.equal(r.success, false);
     assert.match(r.error, /^Browser remote debugging needs to be enabled\./);
     assert.equal(c.started(), 1);
+  });
+
+  test("a DevToolsActivePort the OS will not let us read is reported as that, not as remote debugging being off", async () => {
+    const denied = noPortFileError(["/udd"], ["/udd/DevToolsActivePort: EPERM"]).message;
+    const c = await setupClient({ startError: denied });
+    const r = await performSetup(c.client, undefined, ready);
+    assert.equal(r.success, false);
+    assert.match(r.error, /^Cannot read the browser's DevToolsActivePort file/);
+    assert.match(r.error, /Full Disk Access/);
+    assert.match(r.error, /Do not launch or kill a browser yourself/);
+    assert.doesNotMatch(r.error, /needs to be enabled/);
   });
 
   test("a remote browser connects without a local browser process (#54, #41)", async () => {

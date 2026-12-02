@@ -10,6 +10,7 @@ import { type ProfilePin, readPin } from "./profile/store";
 import { sleep } from "./util/sleep";
 import { type Result, err, ok } from "./util/result";
 import { agentTabPlacement } from "./cdp/tab-group";
+import { PORT_FILE_READ_DENIED } from "./cdp/discovery";
 
 // The machine probes setup runs before touching the client. Each defaults to the real implementation.
 export type SetupDeps = {
@@ -146,6 +147,15 @@ export async function performSetup(
   if (!startResult.success) {
     const msg = startResult.error.message;
     const lower = msg.toLowerCase();
+
+    // Checked before the remote-debugging hint, which would also match "DevToolsActivePort" and hide the real cause.
+    if (msg.includes(PORT_FILE_READ_DENIED)) {
+      return err(
+        "Cannot read the browser's DevToolsActivePort file, so the harness cannot find its DevTools address.\n\n" +
+          `${msg}\n\n` +
+          "Agent: stop here and ask the user to grant the permission. Do not launch or kill a browser yourself.",
+      );
+    }
 
     if (
       lower.includes("devtoolsactiveport") ||

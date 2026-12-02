@@ -196,6 +196,27 @@ const readPortFileCandidates = async (): Promise<Result<PortFileScan, CdpError>>
   return ok({ dirs, candidates, readErrors });
 };
 
+export const PORT_FILE_READ_DENIED = "DevToolsActivePort exists but could not be read";
+
+// Why discovery found no port file. A denied read is reported on its own: the file exists, so remote debugging is
+// almost certainly on, and telling the user to enable it again (as a missing file would) sends them the wrong way.
+// On macOS 27 browser profile folders carry com.apple.macl and only Full Disk Access gets another app's process in;
+// with remote debugging enabled from chrome://inspect, /json/version answers 404, so the file is the only way to the
+// browser's DevTools address.
+export const noPortFileError = (dirs: ReadonlyArray<string>, readErrors: ReadonlyArray<string>): CdpError =>
+  readErrors.length > 0
+    ? cdpError(
+        "discovery_failed",
+        `${PORT_FILE_READ_DENIED} (${readErrors.join(", ")}): the operating system denied the read, so the browser's ` +
+        `DevTools address is unknown. On macOS, browser profile folders are protected: give the terminal app that runs pi ` +
+        `Full Disk Access (System Settings > Privacy & Security > Full Disk Access), quit and reopen it, then retry. ` +
+        `Or set BU_CDP_WS to the browser's WebSocket URL.`,
+      )
+    : cdpError(
+        "discovery_failed",
+        `DevToolsActivePort not found in ${dirs.join(", ")} — open chrome://inspect/#remote-debugging (or brave://inspect, edge://inspect) in your browser, tick the checkbox, click Allow, then retry. Or set BU_CDP_WS to a remote browser endpoint.`,
+      );
+
 // Read here rather than in the client: the daemon owns the only socket to Chrome, so an override the daemon cannot see has no effect.
 export const endpointFromEnv = (env: NodeJS.ProcessEnv = process.env): CdpEndpoint | undefined => {
   const wsUrl = env["BU_CDP_WS"]?.trim();
@@ -247,13 +268,7 @@ export const discoverEndpoint = async (deps: DiscoverDeps = {}): Promise<Result<
       const liveUrl = await wsUrlOf(port);
       if (liveUrl) return ok({ wsUrl: liveUrl });
     }
-    const permHint = readErrors.length > 0
-      ? `\n\nDevToolsActivePort reads were denied (${readErrors.join(", ")}); if you're running in a sandbox, grant read access to those files or set BU_CDP_WS / BU_CDP_PORTS to bypass file discovery.`
-      : "";
-    return err(cdpError(
-      "discovery_failed",
-      `DevToolsActivePort not found in ${dirs.join(", ")} — open chrome://inspect/#remote-debugging (or brave://inspect, edge://inspect) in your browser, tick the checkbox, click Allow, then retry. Or set BU_CDP_WS to a remote browser endpoint.${permHint}`,
-    ));
+    return err(noPortFileError(dirs, readErrors));
   }
 
   const byPort = new Map<number, PortFileCandidate>();

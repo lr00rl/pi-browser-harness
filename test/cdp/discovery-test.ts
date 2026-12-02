@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { discoverEndpoint, endpointFromEnv, firstReadyPort, isLoopbackWsUrl, ownsPort, parseVersionResponse, probeEndpoint, type PortProbe, type ProbeDeps } from "../../src/cdp/discovery";
+import { discoverEndpoint, endpointFromEnv, firstReadyPort, isLoopbackWsUrl, noPortFileError, ownsPort, parseVersionResponse, probeEndpoint, type PortProbe, type ProbeDeps } from "../../src/cdp/discovery";
 import { err, ok } from "../../src/util/result";
 import { cdpError } from "../../src/cdp/errors";
 
@@ -84,6 +84,20 @@ describe("firstReadyPort", () => {
   test("no candidates is an immediate failure", async () => {
     const r = await firstReadyPort([], { probe: live(1), deadlineMs: 1_000 });
     assert.equal(r.success, false);
+  });
+});
+
+describe("noPortFileError", () => {
+  test("a denied read says so and names the files, instead of asking to enable remote debugging", () => {
+    const e = noPortFileError(["/a", "/b"], ["/a/DevToolsActivePort: EPERM"]);
+    assert.match(e.message, /^DevToolsActivePort exists but could not be read \(\/a\/DevToolsActivePort: EPERM\)/);
+    assert.match(e.message, /Full Disk Access/);
+    assert.doesNotMatch(e.message, /tick the checkbox/);
+  });
+
+  test("with nothing denied, a missing file still asks to enable remote debugging", () => {
+    const e = noPortFileError(["/a"], []);
+    assert.match(e.message, /^DevToolsActivePort not found in \/a — open chrome:\/\/inspect/);
   });
 });
 
