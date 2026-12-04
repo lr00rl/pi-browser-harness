@@ -133,13 +133,14 @@ describe("tsx CLI filesystem fallback", () => {
 
 type GateProbe = { readonly ran: ReadonlyArray<string>; readonly text: string };
 
-const runGate = async (ensureAlive: boolean | undefined): Promise<GateProbe> => {
+const runGate = async (ensureAlive: boolean | undefined, transportState: "open" | "closed" = "closed"): Promise<GateProbe> => {
   const ran: string[] = [];
   const partialClient = {
     mutationMutex: () => ({ acquire: () => Promise.resolve(() => undefined) }),
     ensureAlive: () => Promise.resolve(ok(undefined)),
+    transport: () => ({ state: () => transportState }),
   };
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial fake: the gate only reaches mutationMutex and ensureAlive
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial fake: the gate only reaches mutationMutex, ensureAlive and transport().state
   const client = partialClient as unknown as BrowserClient;
   const tool = defineBrowserTool({
     name: "browser_probe",
@@ -183,6 +184,11 @@ describe("tool gate on the daemon socket", () => {
     const probe = await runGate(false);
     assert.deepEqual([...probe.ran], ["handler"]);
     assert.equal(probe.text, "done");
+  });
+
+  test("a client whose connection is already open skips the socket probe", async () => {
+    const probe = await runGate(undefined, "open");
+    assert.deepEqual([...probe.ran], ["handler"]);
   });
 
   test("a gated tool agrees with the socket check about reaching the handler", async () => {

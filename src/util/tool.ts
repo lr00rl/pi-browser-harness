@@ -261,7 +261,8 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
   extensionCtx: ToolHost,
 ): Promise<Result<ToolOk<DetailsOf<D>>, ToolErr>> => {
   if (def.ensureAlive !== false) {
-    if (!(await daemonSocketMayExist())) {
+    // An open connection proves a daemon; the socket probe is only for telling a never-set-up session to run setup.
+    if (client.transport().state() !== "open" && !(await daemonSocketMayExist())) {
       return notConnected("Browser harness not initialized. Run /browser-setup first");
     }
     const alive = await client.ensureAlive();
