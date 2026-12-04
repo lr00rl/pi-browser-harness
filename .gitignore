@@ -11,6 +11,7 @@ scripts/*
 !scripts/boundary-allowlist.ts
 !scripts/check-manifest.ts
 !scripts/gen-skill.ts
+!scripts/e2e-live.ts
 data/
 .worktrees/
 .harness/
