@@ -2,99 +2,39 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
 
+# macOS is where the harness runs day to day; Linux keeps it honest elsewhere. Windows is not a target.
+#
+# Not covered here: opening a window in a pinned profile. The harness asks the running Chrome for it through
+# `open -g` so Chrome does not take focus, and GitHub's macOS runners cannot launch apps through LaunchServices
+# (`open` hangs, or fails with -10673, while exec'ing the binary works). test/manual/profile-e2e-test.ts checks it
+# on a real Mac.
 jobs:
-  typecheck-and-pack:
-    name: Typecheck and package
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Check
-        run: npm run check
-
-      - name: Verify npm package
-        run: npm pack --dry-run > /dev/null
-
-  # The parts of the harness whose behavior differs per operating system:
-  # profile discovery and pinning (user-data-dir locations, how the running
-  # browser is identified, whether a --profile-directory launch is handed to the
-  # running browser by Chromium's ProcessSingleton), script-path containment
-  # (separators and case rules), and how the daemon process is spawned.
-  # Chromium's source and node:path's docs say these behave as expected
-  # everywhere; this job is what turns that into evidence on real macOS and
-  # Windows machines.
-  profiles:
-    name: Platform behavior (${{ matrix.os }})
+  check:
+    name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
+        os: [ubuntu-latest, macos-latest]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - run: npm ci
 
-      # Pure path/parsing/storage logic. Each run exercises its own platform's
-      # branch — the matrix is what gives all three coverage.
-      - name: Unit tests
-        run: |
-          npx tsx test/profile/paths-test.ts
-          npx tsx test/profile/list-test.ts
-          npx tsx test/profile/store-test.ts
-          npx tsx test/profile/browser-process-test.ts
-          npx tsx test/util/paths-test.ts
-          npx tsx test/util/daemon-socket-test.ts
-        shell: bash
+      # Typecheck, layering rules, lint and the unit tests.
+      - run: npm run check
 
-      # The runner images ship Google Chrome on all three platforms. Linux has
-      # no display server, so the browser runs under Xvfb — the launch handshake
-      # needs a real (headful) browser, since headless Chrome does not honour
-      # --profile-directory window opening.
-      - name: Install Xvfb (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb
-
-      - name: Profile end-to-end (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npx tsx test/manual/profile-e2e-test.ts
-
-      - name: Profile end-to-end (macOS / Windows)
-        if: runner.os != 'Linux'
-        run: npx tsx test/manual/profile-e2e-test.ts
-        shell: bash
-
-      # Tab-creation concurrency is pure JS coordination — the same on every
-      # OS — so one platform is enough to guard the invariant.
-      - name: Tab concurrency (Linux only)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npx tsx test/manual/profile-concurrency-test.ts
+      # Live checks against a throwaway headless Chrome and a daemon on its own socket.
+      - run: npm run e2e

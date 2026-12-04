@@ -52,12 +52,20 @@ const openPage = async (port: number): Promise<Page> => {
   };
 };
 
+// A cold start on a busy CI runner has taken longer than 15s; a Chrome that dies says why on stderr, so that is
+// reported at once instead of after the timeout.
+const DEVTOOLS_PORT_TIMEOUT_MS = 45_000;
+
 const devtoolsPort = (chrome: ChildProcess): Promise<number> =>
   new Promise((resolve, reject) => {
     let buf = "";
     const timer = setTimeout(() => {
-      reject(new Error("Chrome did not report a DevTools port"));
-    }, 15_000);
+      reject(new Error(`Chrome did not report a DevTools port within ${DEVTOOLS_PORT_TIMEOUT_MS / 1000}s. stderr: ${buf.slice(-500)}`));
+    }, DEVTOOLS_PORT_TIMEOUT_MS);
+    chrome.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited (${code ?? signal}) before reporting a DevTools port. stderr: ${buf.slice(-500)}`));
+    });
     chrome.stderr?.on("data", (chunk: Buffer) => {
       buf += chunk.toString();
       const m = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(buf);

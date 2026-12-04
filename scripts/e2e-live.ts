@@ -26,7 +26,13 @@ import { ok } from "../src/util/result";
 import "../src/registry";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const CHROME = process.env["CHROME_BIN"] ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = [
+  process.env["CHROME_BIN"],
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+].find((p): p is string => p !== undefined && p !== "" && existsSync(p));
 const WINDOWED = process.argv.includes("--windowed");
 const FORCE = process.argv.includes("--force") || process.env["PBH_E2E_FORCE"] === "1";
 const CACHE = join(ROOT, "node_modules", ".cache", "pbh-e2e.json");
@@ -87,8 +93,10 @@ const refOf = (snapshot: string, name: string): string | undefined =>
   new RegExp(`"${name}"[^\\n]*\\[(e\\d+)\\]`).exec(snapshot)?.[1];
 
 async function main(): Promise<void> {
-  if (!existsSync(CHROME)) {
-    console.log(`SKIP: no Chrome at ${CHROME}`);
+  if (CHROME === undefined) {
+    // Locally a missing Chrome is a skip; in CI it would make a green run that checked nothing.
+    console.log("SKIP: no Chrome found (set CHROME_BIN)");
+    if (process.env["CI"]) process.exitCode = 1;
     return;
   }
   const print = fingerprint();
