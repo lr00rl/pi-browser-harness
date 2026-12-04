@@ -142,6 +142,31 @@ export const CDP_RECONNECT_COOLDOWN_MAX_MS = 5 * 60 * 1000;
 // The one request the daemon answers itself: clears the reconnect cooldown and dials Chrome now.
 export const DAEMON_RECONNECT_METHOD = "Daemon.reconnect";
 
+// Answered by the daemon itself, without dialing Chrome: who it is and what code it runs. A daemon older than this
+// request forwards it to Chrome, which answers "method not found"; callers read that as "version unknown".
+export const DAEMON_INFO_METHOD = "Daemon.info";
+
+export type DaemonInfo = {
+  readonly pid: number;
+  readonly startedAt: number;
+  // codeFingerprint of the daemon's code as loaded at startup; absent when it could not be read.
+  readonly fingerprint?: string;
+  // The script the daemon was started from.
+  readonly entry?: string;
+  // The Chrome connection: "open", "connecting", "cooldown", "disconnected" or "stopped", with a sentence when not open.
+  readonly chrome: string;
+  readonly chromeDetail?: string;
+};
+
+export const isDaemonInfo = (v: unknown): v is DaemonInfo =>
+  isRecord(v) &&
+  typeof v["pid"] === "number" &&
+  typeof v["startedAt"] === "number" &&
+  typeof v["chrome"] === "string" &&
+  isOptionalString(v["fingerprint"]) &&
+  isOptionalString(v["entry"]) &&
+  isOptionalString(v["chromeDetail"]);
+
 export const CDP_COMMAND_TIMEOUT_MS = 10_000;
 
 // The longest a caller may ask the daemon to wait for one command (browser_execute_js's timeoutMs).

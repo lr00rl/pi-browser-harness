@@ -72,10 +72,10 @@ describe("browser harness extension", () => {
 
   test("registers the background, status and reload commands at load, and setup/profile/recipe only once a session starts", async () => {
     const pi = load();
-    assert.deepEqual(pi.commands.map((c) => c.name), ["browser-background", "browser-status", "browser-reload-daemon"]);
+    assert.deepEqual(pi.commands.map((c) => c.name), ["browser-background", "browser-status", "browser-restart-daemon", "browser-reload-daemon"]);
     for (const c of pi.commands) assert.ok(c.description, `${c.name} has no description`);
     await pi.emit("session_start", { type: "session_start" }, fakeCtx().ctx);
-    assert.deepEqual(pi.commands.map((c) => c.name), ["browser-background", "browser-status", "browser-reload-daemon", "browser-setup", "browser-profile", "browser-recipe"]);
+    assert.deepEqual(pi.commands.map((c) => c.name), ["browser-background", "browser-status", "browser-restart-daemon", "browser-reload-daemon", "browser-setup", "browser-profile", "browser-recipe"]);
   });
 
   test("subscribes to the session lifecycle, agent start and the agent prompt", () => {

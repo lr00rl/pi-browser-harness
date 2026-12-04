@@ -196,6 +196,14 @@ const readPortFileCandidates = async (): Promise<Result<PortFileScan, CdpError>>
   return ok({ dirs, candidates, readErrors });
 };
 
+// For /browser-status: which browser data folders hold a readable DevToolsActivePort, and which ones the operating
+// system refused to let this process read. A missing file is neither.
+export const checkPortFiles = async (): Promise<{ readonly readable: ReadonlyArray<string>; readonly denied: ReadonlyArray<string> } | undefined> => {
+  const scan = await readPortFileCandidates();
+  if (!scan.success) return undefined;
+  return { readable: scan.data.candidates.map((c) => c.userDataDir), denied: scan.data.readErrors };
+};
+
 export const PORT_FILE_READ_DENIED = "DevToolsActivePort exists but could not be read";
 
 // Why discovery found no port file. A denied read is reported on its own: the file exists, so remote debugging is

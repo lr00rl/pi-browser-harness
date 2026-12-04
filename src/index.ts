@@ -21,6 +21,7 @@ import { observeCall } from "./recipes/recordable";
 import { registerRecipeCommand } from "./recipes/command";
 import { agentTabPlacement } from "./cdp/tab-group";
 import { basename } from "node:path";
+import { confirmRestart, daemonStatusLines, restartDaemon } from "./daemon-admin";
 
 // The tab-group label for this pi session: the project folder plus a short session id, so two sessions in the same
 // project still get separate groups. Chrome shows group titles in a narrow chip, so it stays short.
@@ -115,6 +116,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
         `Profile: ${pin ? pin.label : "not selected (uses whichever window is focused) — run /browser-profile"}`,
         `Agent tabs: ${await agentTabPlacement(client)}`,
         `Session: ${s.sessionId ?? "none"}`,
+        ...(await daemonStatusLines(client)),
       ];
       lines.push(`Background mode: ${neverActivate() ? "on (the browser is never brought forward)" : "off (a hidden tab is brought forward when a tool needs it on screen)"} — change with /browser-background`);
       if (s.remoteBrowserId) lines.push(`Browser ID: ${s.remoteBrowserId}`);
@@ -137,8 +139,26 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     },
   });
 
+  pi.registerCommand("browser-restart-daemon", {
+    description: "Restart the shared browser daemon so it runs this checkout's code (Chrome asks to allow remote debugging again)",
+    handler: async (_args, ctx) => {
+      if (!client) {
+        ctx.ui.notify("Browser client not started. Run /browser-setup first.", "warning");
+        return;
+      }
+      const confirmed = await confirmRestart(ctx);
+      if (!confirmed.success) {
+        ctx.ui.notify(confirmed.error, "info");
+        return;
+      }
+      ctx.ui.notify("Restarting the browser daemon...", "info");
+      const r = await restartDaemon(client, ctx);
+      ctx.ui.notify(r.success ? r.data : r.error, r.success ? "info" : "error");
+    },
+  });
+
   pi.registerCommand("browser-reload-daemon", {
-    description: "Restart the browser client",
+    description: "Reconnect this session to the browser daemon (the daemon keeps running; /browser-restart-daemon restarts it)",
     handler: async (_args, ctx) => {
       if (!client) {
         ctx.ui.notify("Browser client not started.", "warning");

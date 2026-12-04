@@ -1,7 +1,8 @@
 import { isCdpRawMessage } from "../cdp/types";
 import type { CdpRawMessage } from "../cdp/types";
 import type { WireRequest, WireResponse, WireEvent } from "./protocol";
-import { DAEMON_RECONNECT_METHOD, commandTimeoutFor } from "./protocol";
+import { DAEMON_INFO_METHOD, DAEMON_RECONNECT_METHOD, commandTimeoutFor, type DaemonInfo } from "./protocol";
+import { DAEMON_ENTRY, codeFingerprint } from "./fingerprint";
 import { asString, isRecord } from "../util/guards";
 import { type ChromeConnectionDependencies, type ConnectionStatus, createChromeConnection } from "./connection";
 
@@ -145,7 +146,25 @@ const failAll = (entries: ReadonlyArray<InFlight>, message: string): void => {
   for (const e of entries) e.send(e.clientId, errorResponse(e.localId, message));
 };
 
-export const createCdpBridge = (options: ChromeConnectionDependencies = {}): CdpBridge => {
+// Who this daemon is, fixed when the bridge is created at startup: the fingerprint must describe the code the process
+// loaded, not whatever the checkout holds by the time someone asks.
+export type DaemonIdentity = Omit<DaemonInfo, "chrome" | "chromeDetail">;
+
+const processIdentity = (): DaemonIdentity => {
+  const fingerprint = codeFingerprint(DAEMON_ENTRY);
+  const entry = process.argv[1];
+  return {
+    pid: process.pid,
+    startedAt: Date.now(),
+    ...(fingerprint !== undefined ? { fingerprint } : {}),
+    ...(entry !== undefined ? { entry } : {}),
+  };
+};
+
+export const createCdpBridge = (
+  options: ChromeConnectionDependencies & { readonly identity?: DaemonIdentity } = {},
+): CdpBridge => {
+  const identity = options.identity ?? processIdentity();
   const mux = createIdMultiplexer();
   const router = createEventRouter();
   let eventHandler: EventHandler | null = null;
@@ -226,6 +245,16 @@ export const createCdpBridge = (options: ChromeConnectionDependencies = {}): Cdp
     clientId: string,
     send: SendToClient,
   ): Promise<void> => {
+    if (req.method === DAEMON_INFO_METHOD) {
+      const status = connection.status();
+      const info: DaemonInfo = {
+        ...identity,
+        chrome: status.state,
+        ...(status.state !== "open" ? { chromeDetail: describeDisconnected(status) } : {}),
+      };
+      send(clientId, { type: "response", id: req.id, result: info });
+      return;
+    }
     // The one request the daemon answers itself: a human asked for a fresh dial.
     if (req.method === DAEMON_RECONNECT_METHOD) {
       const open = await connection.reconnectNow();
