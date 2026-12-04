@@ -95,6 +95,7 @@ export const fillTool = defineBrowserTool({
   promptGuidelines: [],
   parameters: FillArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const filled = await nativeFill(client, args, args.value);
     if (!filled.success) return filled;
@@ -135,6 +136,7 @@ export const focusTool = defineBrowserTool({
   ],
   parameters: FocusArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await runOnElement(client, { ref: args.ref, selector: args.selector, functionDeclaration: FOCUS_FN, args: [] });
     if (!r.success) return r;
@@ -190,6 +192,7 @@ export const selectOptionTool = defineBrowserTool({
   ],
   parameters: SelectOptionArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     if (args.value === undefined && args.label === undefined && args.index === undefined) {
       return err({ kind: "invalid_args", message: "Provide one of value, label, or index." });
@@ -237,6 +240,7 @@ export const setCheckedTool = defineBrowserTool({
   ],
   parameters: SetCheckedArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await resolveAndCall(client, args.ref, CHECK_FN, [args.checked]);
     if (!r.success) return r;

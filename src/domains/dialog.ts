@@ -20,6 +20,7 @@ export const handleDialogTool = defineBrowserTool({
   ],
   parameters: HandleDialogArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await cdpCall(client, "Page.handleJavaScriptDialog", {
       accept: args.accept,

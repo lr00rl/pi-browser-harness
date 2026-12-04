@@ -51,6 +51,7 @@ export const screenshotTool = defineBrowserTool({
   parameters: ScreenshotArgs,
   details: ScreenshotDetailsSchema,
   concurrency: "parallel",
+  page: "read",
   async handler(args, { client }): Promise<Result<ToolOk<ScreenshotDetails>, ToolErr>> {
     const cap = await captureBase(client, args);
     if (!cap.success) return cap;

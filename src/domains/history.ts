@@ -21,6 +21,7 @@ export const goBackTool = defineBrowserTool({
   promptGuidelines: [],
   parameters: Type.Object({}),
   concurrency: "serialized",
+  page: "write",
   async handler(_a, { client }): Promise<Result<ToolOk, ToolErr>> {
     const h = await fetchHistory(client);
     if (!h.success) return h;
@@ -41,6 +42,7 @@ export const goForwardTool = defineBrowserTool({
   promptGuidelines: [],
   parameters: Type.Object({}),
   concurrency: "serialized",
+  page: "write",
   async handler(_a, { client }): Promise<Result<ToolOk, ToolErr>> {
     const h = await fetchHistory(client);
     if (!h.success) return h;
@@ -61,6 +63,7 @@ export const reloadTool = defineBrowserTool({
   promptGuidelines: [],
   parameters: Type.Object({}),
   concurrency: "serialized",
+  page: "write",
   async handler(_a, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await cdpCall(client, "Page.reload", {});
     if (!r.success) return r;

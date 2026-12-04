@@ -158,6 +158,7 @@ export const readPageTool = defineBrowserTool({
   parameters: ReadPageArgs,
   details: ReadPageDetailsSchema,
   concurrency: "parallel",
+  page: "read",
   async handler(args, { client, signal }): Promise<Result<ToolOk<ReadPageDetails>, ToolErr>> {
     if (args.url !== undefined && args.url.length > 0) return readOpenedUrl(client, args.url, signal);
     if (args.targetId !== undefined && args.targetId.length > 0) return readOwnedTab(client, args.targetId);

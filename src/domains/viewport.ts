@@ -21,6 +21,7 @@ export const viewportResizeTool = defineBrowserTool({
   ],
   parameters: ViewportArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await cdpCall(client, "Emulation.setDeviceMetricsOverride", {
       width: args.width,

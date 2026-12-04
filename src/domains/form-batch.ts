@@ -35,6 +35,7 @@ export const fillFormTool = defineBrowserTool({
   ],
   parameters: FillFormArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const results: JsonObject[] = [];
     let okCount = 0;

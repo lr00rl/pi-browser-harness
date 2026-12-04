@@ -16,6 +16,7 @@ export const pageInfoTool = defineBrowserTool({
   ],
   parameters: Type.Object({}),
   concurrency: "parallel",
+  page: "read",
   async handler(_args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = fromClient(await client.pageInfo(), "pageInfo");
     if (!r.success) return r;
@@ -46,6 +47,7 @@ export const waitTool = defineBrowserTool({
   promptGuidelines: ["Use sparingly — prefer browser_wait_for_load when waiting for a page load."],
   parameters: WaitArgs,
   concurrency: "parallel",
+  page: "read",
   async handler(args, { signal }): Promise<Result<ToolOk, ToolErr>> {
     await sleep(Math.round(args.seconds * 1000), signal);
     if (signal?.aborted) return err({ kind: "timeout", message: `Aborted before ${args.seconds}s elapsed` });
@@ -68,6 +70,7 @@ export const waitForLoadTool = defineBrowserTool({
   ],
   parameters: WaitForLoadArgs,
   concurrency: "serialized",
+  page: "read",
   async handler(args, { client, signal }): Promise<Result<ToolOk, ToolErr>> {
     const timeoutMs = (args.timeout ?? 15) * 1000;
     const r = await pollUntil(client, READY_STATE_COMPLETE, { timeoutMs, signal, what: "page load" });
@@ -95,6 +98,7 @@ export const waitForTool = defineBrowserTool({
   ],
   parameters: WaitForArgs,
   concurrency: "parallel",
+  page: "read",
   async handler(args, { client, signal }): Promise<Result<ToolOk, ToolErr>> {
     if (args.selector === undefined && args.text === undefined) {
       return err({ kind: "invalid_args", message: "Provide a selector or text to wait for." });

@@ -204,6 +204,7 @@ export const networkRequestsTool = defineBrowserTool({
   parameters: NetworkRequestsArgs,
   details: NetworkDetailsSchema,
   concurrency: "parallel",
+  page: "read",
 
   async handler(args, { client, signal }): Promise<Result<ToolOk<NetworkDetails>, ToolErr>> {
     const session = client.session();

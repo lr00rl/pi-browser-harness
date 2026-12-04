@@ -140,6 +140,7 @@ export const typeTool = defineBrowserTool({
   ],
   parameters: TypeArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const t: TypeTarget = { ref: args.ref, selector: args.selector };
     const named = hasTarget(t);
@@ -227,6 +228,7 @@ export const pressKeyTool = defineBrowserTool({
   ],
   parameters: PressKeyArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const k = args.key;
     const code = virtualKeyCode(k);
@@ -284,6 +286,7 @@ export const dispatchKeyTool = defineBrowserTool({
   ],
   parameters: DispatchKeyArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const eventType = args.eventType ?? "keydown";
     const target = args.ref ?? args.selector ?? "";

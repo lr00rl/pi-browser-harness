@@ -38,7 +38,7 @@ describe("browser prompt guidance", () => {
     assert.match(prompt, /Close.*tabs/);
     assert.match(prompt, /serializ/);
     assert.match(prompt, /concurrent|parallel/);
-    assert.match(prompt, /browser_current_tab/);
+    assert.match(prompt, /act on that tab without switching/);
   });
 
   it("does not promise serialization or automatic diffs for scripts", () => {
@@ -53,7 +53,7 @@ describe("browser prompt guidance", () => {
     const disconnected = getBrowserSystemPrompt(false);
     assert.match(disconnected, /browser_setup/);
     assert.match(disconnected, /\/browser-setup/);
-    for (const rule of ["ref is stale", "Page changes", "this session's own tabs", "browser_current_tab"]) {
+    for (const rule of ["ref is stale", "Page changes", "this session's own tabs", "act on that tab without switching"]) {
       assert.ok(disconnected.includes(rule), `Disconnected prompt lost: ${rule}`);
     }
     assert.doesNotMatch(prompt, /not connected yet/);

@@ -112,6 +112,7 @@ export const uploadFileTool = defineBrowserTool({
   ],
   parameters: UploadArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const readable = await verifyReadable(args.filePath);
     if (!readable.success) return readable;
@@ -199,6 +200,7 @@ export const downloadTool = defineBrowserTool({
   ],
   parameters: DownloadArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     if (args.restore === true) {
       if (args.downloadPath !== undefined) {
@@ -258,6 +260,7 @@ export const printToPdfTool = defineBrowserTool({
   promptGuidelines: ["Default output path is in tmpdir; pass outputPath to control."],
   parameters: PrintPdfArgs,
   concurrency: "serialized",
+  page: "read",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const r = await cdpCall(client, "Page.printToPDF", {
       printBackground: true,

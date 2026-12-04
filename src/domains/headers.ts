@@ -50,6 +50,7 @@ export const setHeadersTool = defineBrowserTool({
   ],
   parameters: SetHeadersArgs,
   concurrency: "serialized",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const target = currentControlledTarget(client);
     if (!target.success) return target;
@@ -77,6 +78,7 @@ export const clearHeadersTool = defineBrowserTool({
   ],
   parameters: Type.Object({}),
   concurrency: "serialized",
+  page: "write",
   async handler(_args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const target = currentControlledTarget(client);
     if (!target.success) return target;

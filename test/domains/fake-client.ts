@@ -207,6 +207,7 @@ export const createFakeClient = async (opts: FakeClientOptions = {}): Promise<Fa
     owns: (id) => ownership.has(id),
     ownership: () => ownership,
     current: () => session.current(),
+    withTab: (targetId, fn) => session.withTarget(targetId, fn),
     session: () => session,
     transport: () => stub.transport,
     userDataDir: () => undefined,

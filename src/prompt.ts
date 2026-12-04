@@ -59,8 +59,10 @@ and tool-specific guidelines.
   Tools in the parallel lane (${joinShort(lanes.parallel)}) may run concurrently
   with them. \`browser_run_script\` bypasses that lane: keep mutating scripts
   sequential with other browser calls. Parallelize only independent calls.
-- Agents sharing a session share its active tab. Check \`browser_current_tab\`
-  before a mutation to confirm the expected tab when another agent may switch it.
+- Agents sharing a session share its current tab. Tools that act on a page take an
+  optional \`tab\` (an owned tab's id or 8+ hex prefix, or a borrowed tab's exact id)
+  and then act on that tab without switching; pass it whenever another agent may be
+  using the session, instead of relying on the current tab.
 - Read any appended "Page changes" diff to confirm an interaction. Tools without a
   diff, including \`browser_run_script\`, need explicit state verification.
 - If a tool reports "ref is stale", call \`browser_snapshot\` for fresh refs before

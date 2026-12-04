@@ -128,6 +128,7 @@ export const snapshotTool = defineBrowserTool({
   parameters: SnapshotArgs,
   details: SnapshotDetailsSchema,
   concurrency: "parallel",
+  page: "read",
 
   async handler(args, { client, signal }): Promise<Result<ToolOk<SnapshotDetails>, ToolErr>> {
     const session = client.session();

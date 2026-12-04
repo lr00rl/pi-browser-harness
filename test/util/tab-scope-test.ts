@@ -1,0 +1,119 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { Type } from "typebox";
+import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import "../../src/registry";
+import { ok } from "../../src/util/result";
+import { defineBrowserTool, lookupBrowserTool } from "../../src/util/tool";
+import { cdpCall } from "../../src/domains/cdp-call";
+import { createFakeClient, evaluated } from "../domains/fake-client";
+import { fakeCtx } from "../helpers/fake-pi";
+
+// Two owned tabs, t1 (attached first, session s1) and t2 (attached on demand, session s2).
+const twoTabs = () =>
+  createFakeClient({
+    ownedTargetIds: ["t1", "aaaaaaaa22222222"],
+    canned: {
+      "Target.getTargets": ok({
+        targetInfos: [
+          { targetId: "t1", type: "page", title: "one", url: "https://one.test/" },
+          { targetId: "aaaaaaaa22222222", type: "page", title: "two", url: "https://two.test/" },
+          { targetId: "bbbbbbbb33333333", type: "page", title: "user", url: "https://user.test/" },
+        ],
+      }),
+      "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s2" }), ok({ sessionId: "s3" })],
+      "Runtime.evaluate": evaluated(1),
+    },
+  });
+
+// A page tool that reports which tab it ran against and sends one page-level command.
+const probeTool = defineBrowserTool({
+  name: "test_tab_probe",
+  label: "probe",
+  description: "probe",
+  promptSnippet: "probe",
+  promptGuidelines: [],
+  parameters: Type.Object({ note: Type.Optional(Type.String()) }),
+  concurrency: "parallel",
+  page: "read",
+  ensureAlive: false,
+  async handler(_args, { client }) {
+    const sent = await cdpCall(client, "Runtime.evaluate", { expression: "1" });
+    if (!sent.success) return sent;
+    return ok({ text: client.current()?.targetId ?? "none" });
+  },
+});
+
+const invokeCtx = { signal: undefined, extensionCtx: fakeCtx().ctx };
+
+describe("per-call tab targeting", () => {
+  it("runs a page tool against the named tab and leaves the current tab alone", async () => {
+    const fake = await twoTabs();
+    const r = await probeTool.invoke(fake.client, { tab: "aaaaaaaa" }, invokeCtx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.equal(r.data.text, "aaaaaaaa22222222");
+    const evals = fake.callsTo("Runtime.evaluate");
+    assert.equal(evals.at(-1)?.sessionId, "s2", "the command went to the named tab's session");
+    assert.equal(fake.client.current()?.targetId, "t1", "the shared current tab did not move");
+  });
+
+  it("without `tab` the tool acts on the current tab", async () => {
+    const fake = await twoTabs();
+    const r = await probeTool.invoke(fake.client, {}, invokeCtx);
+    assert.ok(r.success);
+    assert.equal(r.data.text, "t1");
+    assert.equal(fake.callsTo("Runtime.evaluate").at(-1)?.sessionId, "s1");
+  });
+
+  it("refuses a tab this session neither owns nor borrowed", async () => {
+    const fake = await twoTabs();
+    const r = await probeTool.invoke(fake.client, { tab: "ffffffffffffffff" }, invokeCtx);
+    assert.ok(!r.success);
+    assert.equal(r.error.kind, "invalid_state");
+    assert.equal(fake.callsTo("Target.attachToTarget").length, 0, "nothing was attached for a refused id");
+  });
+
+  it("accepts a borrowed tab by its exact id", async () => {
+    const fake = await twoTabs();
+    fake.ownership.borrow("bbbbbbbb33333333");
+    const r = await probeTool.invoke(fake.client, { tab: "bbbbbbbb33333333" }, invokeCtx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.equal(r.data.text, "bbbbbbbb33333333");
+  });
+
+  it("keeps concurrent scoped calls on their own tabs", async () => {
+    const fake = await twoTabs();
+    const [a, b] = await Promise.all([
+      probeTool.invoke(fake.client, { tab: "aaaaaaaa22222222" }, invokeCtx),
+      probeTool.invoke(fake.client, {}, invokeCtx),
+    ]);
+    assert.ok(a.success && b.success);
+    assert.equal(a.data.text, "aaaaaaaa22222222");
+    assert.equal(b.data.text, "t1");
+  });
+
+  it("validates untrusted arguments before running", async () => {
+    const fake = await twoTabs();
+    const r = await probeTool.invoke(fake.client, { note: 42 }, invokeCtx);
+    assert.ok(!r.success);
+    assert.equal(r.error.kind, "invalid_args");
+    assert.equal(fake.callsTo("Runtime.evaluate").length, 0);
+  });
+
+  it("adds `tab` to the schema pi sees for page tools only", async () => {
+    const fake = await createFakeClient();
+    const schemas = new Map<string, string>();
+    const pi: Pick<ExtensionAPI, "registerTool"> = {
+      registerTool: (t) => {
+        schemas.set(t.name, JSON.stringify(t.parameters));
+      },
+    };
+    const pageTool = lookupBrowserTool("browser_click");
+    const plainTool = lookupBrowserTool("browser_list_tabs");
+    assert.ok(pageTool !== undefined && plainTool !== undefined, "built-in tools are defined once their modules load");
+    pageTool.register(pi, fake.client);
+    plainTool.register(pi, fake.client);
+    assert.match(schemas.get("browser_click") ?? "", /"tab"/);
+    assert.doesNotMatch(schemas.get("browser_list_tabs") ?? "", /"tab"/);
+  });
+});

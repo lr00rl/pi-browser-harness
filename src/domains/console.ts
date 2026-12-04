@@ -121,6 +121,7 @@ export const consoleTool = defineBrowserTool({
   parameters: ConsoleArgs,
   details: ConsoleDetailsSchema,
   concurrency: "parallel",
+  page: "read",
 
   async handler(args, { client }): Promise<Result<ToolOk<ConsoleDetails>, ToolErr>> {
     const session = client.session();

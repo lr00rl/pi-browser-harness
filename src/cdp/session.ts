@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { map, type Result, err, ok } from "../util/result";
 import { isRecord } from "../util/guards";
 import { type CdpError, cdpError } from "./errors";
@@ -64,6 +65,12 @@ export type CdpSession = {
   // so attaching to one never changes which tab the user is looking at.
   switchTo(targetId: string, opts?: { readonly activate?: boolean }): Promise<Result<void, CdpError>>;
   current(): { readonly sessionId: string; readonly targetId: string } | null;
+  // Runs `fn` with `targetId` standing in for the current tab: every page-level call, ref, dialog and buffer read made
+  // inside it (and in whatever it awaits) goes to that tab, while the shared current tab stays where it was for other
+  // callers. The tab is attached first, without selecting it, when this instance holds no session for it yet.
+  withTarget<T>(targetId: string, fn: () => Promise<T>): Promise<Result<T, CdpError>>;
+  // The current tab's pending JavaScript dialog, left in place (takeDialog consumes it).
+  peekDialog(): DialogInfo | null;
   setRefMap(refMap: ReadonlyMap<string, number>, refSig: ReadonlyMap<string, RefSignature>): void;
   resolveRef(ref: string): number | undefined;
   refSignatures(): ReadonlyMap<string, RefSignature>;
@@ -99,6 +106,13 @@ export const createCdpSession = (
   const sessionIdToTargetId = new Map<string, string>();
 
   let activeConsumer: Promise<void> = Promise.resolve();
+  // The tab a withTarget call stands in for the current one, scoped to that call's async context.
+  const scope = new AsyncLocalStorage<string>();
+  const scopedTargetId = (): string | null => scope.getStore() ?? targetId;
+  const scopedSessionId = (): string | null => {
+    const scoped = scope.getStore();
+    return scoped === undefined ? sessionId : tabs.get(scoped)?.sessionId ?? null;
+  };
 
   const clearCurrent = (): void => {
     sessionId = null;
@@ -433,7 +447,10 @@ export const createCdpSession = (
     return ok(tid);
   };
 
-  const currentTab = (): TabSession | undefined => (targetId ? tabs.get(targetId) : undefined);
+  const currentTab = (): TabSession | undefined => {
+    const tid = scopedTargetId();
+    return tid ? tabs.get(tid) : undefined;
+  };
 
   const session: CdpSession = {
     async attachFirstPage() {
@@ -483,7 +500,19 @@ export const createCdpSession = (
     },
     windowId,
     current() {
-      return sessionId && targetId ? { sessionId, targetId } : null;
+      const tid = scopedTargetId();
+      const sid = scopedSessionId();
+      return sid && tid ? { sessionId: sid, targetId: tid } : null;
+    },
+    async withTarget(tid, fn) {
+      if (!tabs.has(tid)) {
+        const attached = await attachFresh(tid, true);
+        if (!attached.success) return attached;
+      }
+      return ok(await scope.run(tid, fn));
+    },
+    peekDialog() {
+      return currentTab()?.dialog ?? null;
     },
     setRefMap(refMap, refSig) {
       const tab = currentTab();
@@ -512,7 +541,12 @@ export const createCdpSession = (
     },
     call(method, ...args) {
       const [params, opts] = args;
-      return req(method, params, sessionId, opts);
+      const sid = scopedSessionId();
+      // A scoped tab whose session is gone (closed mid-call) must not fall through to a browser-level send.
+      if (sid === null && scope.getStore() !== undefined) {
+        return Promise.resolve(err(cdpError("session_not_found", `no session for tab ${scope.getStore() ?? ""}`, method)));
+      }
+      return req(method, params, sid, opts);
     },
     callOnTarget(method, params, sid, opts) {
       return req(method, params, sid, opts);

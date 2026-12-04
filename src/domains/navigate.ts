@@ -30,6 +30,7 @@ export const navigateTool = defineBrowserTool({
   ],
   parameters: NavigateArgs,
   concurrency: "serialized",
+  page: "write",
   renderCall: (a) => new Text(`🌐 Navigate to ${a.url}`, 0, 0),
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const tabs = fromClient(await client.listTabs(false), "Target.getTargets");

@@ -14,6 +14,7 @@ import { daemonSocketMayExist } from "../daemon/spawn";
 import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "./result";
 import { type ToolForeground, showTabIfHidden } from "./foreground";
+import { resolveControlledTargetId } from "../domains/tab-resolve";
 
 // Details are stored by pi as JSON and handed back on replay, so a renderer only ever reads them.
 export type DeepReadonly<T> = T extends ReadonlyArray<infer U>
@@ -85,6 +86,9 @@ export type ToolHandler<S extends TSchema, T = UntypedDetails> = (
 
 export type ToolConcurrency = "serialized" | "parallel";
 
+// What a tool does to the one tab it acts on: "read" only observes the page, "write" can change it.
+export type PageMode = "read" | "write";
+
 // S types the arguments, D the structured details the handler attaches to a successful result. pi persists
 // details and hands them back to renderResult on replay; declaring D lets the tool read them back typed, after
 // the contract has validated them against the schema. A tool with no details leaves D at its default.
@@ -104,6 +108,9 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
   // Set when the tool needs the tab on screen. In background mode a hidden tab is brought forward before the
   // handler runs; otherwise it has no effect. See ./foreground.ts.
   readonly foreground?: ToolForeground;
+  // Set when the tool acts on one tab's page. Such a tool also takes an optional `tab` argument and then runs against
+  // that tab, leaving the session's current tab alone, so two agents sharing a session can each address their own tab.
+  readonly page?: PageMode;
 };
 
 // The schema-erased view of a tool. Everything that depends on S or D (handler, renderers, the details
@@ -111,9 +118,17 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
 // needed to hold tools of different schemas in one list.
 export type BrowserTool = Pick<
   BrowserToolDefinition<TSchema>,
-  "name" | "label" | "description" | "promptSnippet" | "promptGuidelines" | "concurrency" | "ensureAlive" | "foreground"
+  "name" | "label" | "description" | "promptSnippet" | "promptGuidelines" | "concurrency" | "ensureAlive" | "foreground" | "page"
 > & {
   readonly register: (pi: Pick<ExtensionAPI, "registerTool">, client: BrowserClient) => void;
+  // Runs the tool outside pi's tool loop (a browser_run_script page handle, bin/pbh) with the same lane, tab scoping
+  // and checks as a model's call. `args` is untrusted and validated against the tool's parameters first.
+  readonly invoke: (client: BrowserClient, args: unknown, ctx: InvokeContext) => Promise<Result<ToolOk<unknown>, ToolErr>>;
+};
+
+export type InvokeContext = {
+  readonly signal: AbortSignal | undefined;
+  readonly extensionCtx: ToolHost;
 };
 
 // A defined tool is both: tests reach the typed handler and parameters, the registry sees BrowserTool.
@@ -168,6 +183,31 @@ export const setCallObserver = (o: CallObserver | undefined): void => {
   callObserver = o;
 };
 
+const TabParam = Type.Optional(Type.String({
+  description:
+    "Act on this tab instead of the current one, without switching to it: an owned tab's id or unique 8+ hex prefix, or a borrowed tab's exact id.",
+}));
+
+// The tool's parameters plus the optional `tab` of a page tool. The result keeps the tool's static type: `tab` is
+// optional, so every value the tool accepted before still fits, and handlers never read it (the wrapper does).
+const withTabParam = <S extends TSchema>(schema: S): S => {
+  if (!("properties" in schema) || !isRecord(schema.properties)) return schema;
+  return { ...schema, properties: { ...schema.properties, tab: TabParam } };
+};
+
+const tabArgOf = (args: unknown): string | undefined => {
+  const tab = isRecord(args) ? args["tab"] : undefined;
+  return typeof tab === "string" && tab !== "" ? tab : undefined;
+};
+
+// What a recipe records: the call without `tab`, whose id means nothing when the recipe is replayed later.
+const withoutTab = (args: unknown): unknown => {
+  if (!isRecord(args) || !("tab" in args)) return args;
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) if (k !== "tab") rest[k] = v;
+  return rest;
+};
+
 const runHandler = async <S extends TSchema, D extends TSchema>(
   def: BrowserToolDefinition<S, D>,
   client: BrowserClient,
@@ -183,6 +223,14 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     const alive = await client.ensureAlive();
     if (!alive.success) return notConnected(alive.error.message);
   }
+  // The named tab is resolved before the lane is entered, so a refused id costs no wait.
+  const tabArg = def.page !== undefined ? tabArgOf(args) : undefined;
+  let target: string | undefined;
+  if (tabArg !== undefined) {
+    const resolved = resolveControlledTargetId(client, tabArg);
+    if (!resolved.success) return resolved;
+    target = resolved.data;
+  }
   let release: (() => void) | undefined;
   if (def.concurrency !== "parallel") {
     release = await client.mutationMutex().acquire();
@@ -191,32 +239,45 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
       return err({ kind: "invalid_state", message: "Tool execution aborted before entering serialized lane" });
     }
   }
-  if (def.foreground !== undefined) {
-    const shown = await showTabIfHidden(client);
-    if (!shown.success) {
-      release?.();
+  const run = async (): Promise<Result<ToolOk<DetailsOf<D>>, ToolErr>> => {
+    if (def.foreground !== undefined) {
+      const shown = await showTabIfHidden(client);
+      if (!shown.success) {
+        return err({
+          kind: shown.error.kind === "timeout" ? "timeout" : "cdp_error",
+          message: shown.error.message,
+          details: { method: "Page.bringToFront" },
+        });
+      }
+    }
+    const finish = await callObserver?.({ name: def.name, concurrency: def.concurrency, args: withoutTab(args), client }).catch(() => undefined);
+    try {
+      const result = await def.handler(args, {
+        client,
+        signal,
+        onUpdate: (u) => onUpdate?.(okResult(u)),
+        extensionCtx,
+      });
+      const note = await finish?.(result.success ? { ok: true } : { ok: false, error: result.error.message }).catch(() => undefined);
+      return result.success && note !== undefined ? ok({ ...result.data, text: `${result.data.text}\n\n${note}` }) : result;
+    } catch (e) {
+      // A throw is a bug in the handler, not a tool outcome; it still has to reach the model as an error.
+      const message = e instanceof Error ? e.message : String(e);
+      await finish?.({ ok: false, error: message }).catch(() => undefined);
+      return err({ kind: "internal", message });
+    }
+  };
+  try {
+    if (target === undefined) return await run();
+    const scoped = await client.withTab(target, run);
+    if (!scoped.success) {
       return err({
-        kind: shown.error.kind === "timeout" ? "timeout" : "cdp_error",
-        message: shown.error.message,
-        details: { method: "Page.bringToFront" },
+        kind: scoped.error.kind === "timeout" ? "timeout" : "cdp_error",
+        message: `Could not attach to tab ${target}: ${scoped.error.message}`,
+        details: { method: "Target.attachToTarget", targetId: target },
       });
     }
-  }
-  const finish = await callObserver?.({ name: def.name, concurrency: def.concurrency, args, client }).catch(() => undefined);
-  try {
-    const result = await def.handler(args, {
-      client,
-      signal,
-      onUpdate: (u) => onUpdate?.(okResult(u)),
-      extensionCtx,
-    });
-    const note = await finish?.(result.success ? { ok: true } : { ok: false, error: result.error.message }).catch(() => undefined);
-    return result.success && note !== undefined ? ok({ ...result.data, text: `${result.data.text}\n\n${note}` }) : result;
-  } catch (e) {
-    // A throw is a bug in the handler, not a tool outcome; it still has to reach the model as an error.
-    const message = e instanceof Error ? e.message : String(e);
-    await finish?.({ ok: false, error: message }).catch(() => undefined);
-    return err({ kind: "internal", message });
+    return scoped.data;
   } finally {
     release?.();
   }
@@ -237,7 +298,7 @@ const toPiTool = <S extends TSchema, D extends TSchema>(
     description: def.description,
     promptSnippet: def.promptSnippet,
     promptGuidelines: [...def.promptGuidelines],
-    parameters: def.parameters,
+    parameters: def.page !== undefined ? withTabParam(def.parameters) : def.parameters,
     ...(defRenderCall
       ? { renderCall: (args: Static<S>, theme: Theme) => defRenderCall(args, theme) }
       : {}),
@@ -269,11 +330,42 @@ const toPiTool = <S extends TSchema, D extends TSchema>(
   };
 };
 
+// Every tool defined in this process, by name; script page handles and bin/pbh reach tools through it. A later
+// definition under the same name (a test's variant of a built-in) replaces the earlier one.
+const definedTools = new Map<string, BrowserTool>();
+export const lookupBrowserTool = (name: string): BrowserTool | undefined => definedTools.get(name);
+
 export const defineBrowserTool = <S extends TSchema, D extends TSchema = UntypedDetailsSchema>(
   def: BrowserToolDefinition<S, D>,
-): DefinedBrowserTool<S, D> => ({
-  ...def,
-  register: (pi, client) => {
-    pi.registerTool(toPiTool(def, client));
-  },
-});
+): DefinedBrowserTool<S, D> => {
+  const parameters = def.page !== undefined ? withTabParam(def.parameters) : def.parameters;
+  type ArgsCheck = { readonly check: (v: unknown) => v is Static<S>; readonly firstError: (v: unknown) => string };
+  // Compiled on first use: most tools are only ever called by pi, which validates arguments itself.
+  let argsCheck: ArgsCheck | undefined;
+  const compileArgsCheck = (): ArgsCheck => {
+    const validator = Compile(parameters);
+    return {
+      check: (v: unknown): v is Static<S> => validator.Check(v),
+      firstError: (v: unknown): string => {
+        const first = validator.Errors(v)[0];
+        return first === undefined ? "" : ` (${first.instancePath === "" ? "/" : first.instancePath} ${first.message})`;
+      },
+    };
+  };
+  const tool: DefinedBrowserTool<S, D> = {
+    ...def,
+    register: (pi, client) => {
+      pi.registerTool(toPiTool(def, client));
+    },
+    invoke: async (client, args, ctx) => {
+      argsCheck ??= compileArgsCheck();
+      if (!argsCheck.check(args)) {
+        return err({ kind: "invalid_args", message: `${def.name}: invalid arguments${argsCheck.firstError(args)}` });
+      }
+      return runHandler(def, client, args, ctx.signal, undefined, ctx.extensionCtx);
+    },
+  };
+  definedTools.set(def.name, tool);
+  return tool;
+};
+

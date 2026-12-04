@@ -11,6 +11,12 @@ export const ownershipDeniedMessage = (id: string, namespace: string): string =>
 export const controlsTarget = (client: BrowserClient, targetId: string): boolean =>
   client.owns(targetId) || client.ownership().isBorrowed(targetId);
 
+// Resolves the tab a tool call names with its `tab` argument: an owned tab by exact id or unique prefix (as
+// resolveOwnedTargetId), or a borrowed tab by its exact id. Borrowing itself only happens in browser_switch_tab, behind
+// the user's approval, so a tab the user has not lent is refused here.
+export const resolveControlledTargetId = (client: BrowserClient, input: string): Result<string, ToolErr> =>
+  client.ownership().isBorrowed(input) ? ok(input) : resolveOwnedTargetId(client, input);
+
 // Resolves a user-supplied target id against the tabs this session owns, and only those:
 //   - an exact owned id resolves to itself;
 //   - a hex prefix of 8+ characters resolves when it matches exactly one owned tab;

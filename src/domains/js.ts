@@ -78,6 +78,7 @@ export const executeJsTool = defineBrowserTool({
   parameters: ExecuteJsArgs,
   details: ExecuteJsDetailsSchema,
   concurrency: "parallel",
+  page: "write",
   async handler(args, { client }): Promise<Result<ToolOk<ExecuteJsDetails>, ToolErr>> {
     const timeoutMs = args.timeoutMs ?? EXECUTE_JS_DEFAULT_TIMEOUT_MS;
     const r = await evalJs(client, args.expression, args.targetId, { timeoutMs });

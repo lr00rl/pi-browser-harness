@@ -76,6 +76,8 @@ export type BrowserClient = {
   owns(targetId: string): boolean;
   ownership(): OwnershipRegistry;
   current(): { readonly sessionId: string; readonly targetId: string } | null;
+  // Runs `fn` against `targetId` instead of the current tab, without changing the current tab (see CdpSession.withTarget).
+  withTab<T>(targetId: string, fn: () => Promise<T>): Promise<Result<T, CdpError>>;
   session(): CdpSession;
   transport(): CdpTransport;
   userDataDir(): string | undefined;
@@ -446,6 +448,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
     owns: (id: string) => ownership.has(id),
     ownership: () => ownership,
     current: () => session.current(),
+    withTab: (targetId, fn) => session.withTarget(targetId, fn),
     session: () => session,
     transport: () => transport,
     userDataDir: () => userDataDir,
