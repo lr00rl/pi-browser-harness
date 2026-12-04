@@ -3,7 +3,7 @@ import { type Result, err, ok } from "../util/result";
 import { defineBrowserTool, type ToolErr, type ToolOk } from "../util/tool";
 import type { BrowserClient } from "../client";
 import { safeJs } from "../util/js-template";
-import { GROUP_COLOR, HANDOFF_COLOR, updateSessionGroup } from "../cdp/tab-group";
+import { GROUP_COLOR, HANDOFF_COLOR, taskGroupTitle, updateSessionGroup } from "../cdp/tab-group";
 import { cdpCallBrowser, evalJs, fromClient } from "./cdp-call";
 import { resolveControlledTargetId, resolveOwnedTargetId } from "./tab-resolve";
 
@@ -187,17 +187,26 @@ export const switchTabTool = defineBrowserTool({
 
 const NewTabArgs = Type.Object({
   url: Type.Optional(Type.String({ description: "Optional URL to navigate to" })),
+  task: Type.Optional(Type.String({
+    description: "A short name for the task (2-4 words). With tab groups on, the session's group is titled with it so the user can tell what the tabs are for.",
+  })),
 });
 
 export const newTabTool = defineBrowserTool({
   name: "browser_new_tab",
   label: "Browser New Tab",
-  description: "Open a new tab in the harness's dedicated Chrome window and switch to it. Optionally navigate to a URL.",
+  description:
+    "Open a new agent tab (a background tab in the user's window, or in the harness's own window) and make it the current tab. Optionally navigate to a URL and name the task.",
   promptSnippet: "Open a new tab",
-  promptGuidelines: [],
+  promptGuidelines: ["Pass `task` with the first tab of a task, so the user can see what the session's tabs are for."],
   parameters: NewTabArgs,
   concurrency: "serialized",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
+    if (args.task !== undefined && args.task.trim() !== "") {
+      const title = taskGroupTitle(args.task, client.tabGroupTitle());
+      // An existing group is renamed in place; before the first grouped tab, the next one is opened under the name.
+      if (!(await updateSessionGroup(client, { title }))) client.setTabGroupTitle(title);
+    }
     const r = fromClient(await client.newTab(args.url), "Target.createTarget");
     if (!r.success) return r;
     return ok({

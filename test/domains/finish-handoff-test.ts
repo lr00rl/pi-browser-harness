@@ -116,3 +116,29 @@ describe("browser_handoff and browser_takeover", () => {
     assert.match(r.error.message, /Several tabs/);
   });
 });
+
+describe("task-named tab groups", () => {
+  it("titles the session's group after the task, keeping the session id", async () => {
+    const { taskGroupTitle } = await import("../../src/cdp/tab-group");
+    assert.equal(taskGroupTitle("compare laptop prices", "pi · myrepo · 9f3a"), "pi · compare laptop prices · 9f3a");
+    assert.equal(taskGroupTitle("  a   very long task name that goes on and on ", "pi · x · 1234"), "pi · a very long task name t… · 1234");
+    assert.equal(taskGroupTitle("lookup", undefined), "pi · lookup");
+  });
+
+  it("names the group before the first grouped tab opens", async () => {
+    const { newTabTool } = await import("../../src/domains/tabs");
+    const fake = await createFakeClient();
+    let title: string | undefined = "pi · repo · ab12";
+    const client: BrowserClient = {
+      ...fake.client,
+      tabGroupTitle: () => title,
+      setTabGroupTitle: (t) => {
+        title = t;
+      },
+      newTab: () => Promise.resolve(ok("t9")),
+    };
+    const r = await newTabTool.invoke(client, { task: "file expenses" }, ctx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.equal(title, "pi · file expenses · ab12");
+  });
+});

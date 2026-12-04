@@ -305,6 +305,16 @@ export const updateSessionGroup = async (
   return true;
 };
 
+// The session's group title once the agent names its task: "pi · <task> · <id>", keeping the short session id from
+// the current title so two sessions on the same task still get separate groups. Chrome shows titles in a narrow chip.
+export const taskGroupTitle = (task: string, current: string | undefined): string => {
+  const words = task.trim().replace(/\s+/g, " ");
+  const name = words.length > 24 ? `${words.slice(0, 23)}…` : words;
+  const parts = current?.split(" · ") ?? [];
+  const id = parts.length >= 3 ? parts[parts.length - 1] : undefined;
+  return id !== undefined ? `pi · ${name} · ${id}` : `pi · ${name}`;
+};
+
 // A grouped tab sits in the user's window, so selecting it would change the tab the user is looking at.
 export const isGroupedTab = (client: BrowserClient, targetId: string): boolean =>
   states.get(client)?.grouped.has(targetId) ?? false;
