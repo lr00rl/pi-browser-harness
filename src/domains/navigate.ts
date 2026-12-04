@@ -4,7 +4,7 @@ import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "../util/result";
 import { defineBrowserTool, type ToolErr, type ToolOk } from "../util/tool";
 import { applyTruncation } from "../util/truncate";
-import { safeJs } from "../util/js-template";
+import { OWNED_MARK, titleMarkExpression } from "../util/title-mark";
 import { borrowSession, ensureHarnessWindow, openAgentTab, openHarnessTab } from "../cdp/target-factory";
 import { maySelectTab, prepareTabGroups } from "../cdp/tab-group";
 import { cdpCall, cdpCallBrowser, cdpCallOnTarget, evalJs, fromClient } from "./cdp-call";
@@ -115,7 +115,7 @@ const TITLE_MARK_POLL_MS = 250;
 const markTitle = async (client: BrowserClient, sessionId: string, signal: AbortSignal | undefined): Promise<Result<void, ToolErr>> => {
   const loaded = await pollUntil(client, READY_STATE_COMPLETE, { timeoutMs: TITLE_MARK_TIMEOUT_MS, intervalMs: TITLE_MARK_POLL_MS, signal, sessionId, what: "page load" });
   if (!loaded.success) return loaded;
-  const marked = await evalJs(client, safeJs`if(!document.title.startsWith('🟢'))document.title='🟢 '+document.title`, sessionId);
+  const marked = await evalJs(client, titleMarkExpression(OWNED_MARK), sessionId);
   if (!marked.success) return marked;
   return ok(undefined);
 };

@@ -171,6 +171,13 @@ async function main(): Promise<void> {
     check(opened.ok, "a task tab opens on the fixture", opened.text);
     await tool("browser_wait_for", { text: "Top button" });
     const fixtureTab = client.current()?.targetId ?? "";
+    // The title Chrome shows in the tab strip, for a full target id or its 8-character prefix.
+    const titleOf = async (id: string): Promise<string> => {
+      const r = await client.session().callBrowser("Target.getTargets", {});
+      return r.success ? (r.data.targetInfos.find((t) => t.targetId.toLowerCase().startsWith(id.toLowerCase()))?.title ?? "") : "";
+    };
+    const fixtureTitle = await titleOf(fixtureTab);
+    check(fixtureTitle.startsWith("\u{1F7E2} "), "an agent tab carries the green title mark after its page loads", fixtureTitle);
 
     const snap = await tool("browser_snapshot");
     const innerRef = refOf(snap.text, "Inner button");
@@ -193,6 +200,8 @@ async function main(): Promise<void> {
       await sleep(500);
       const other = await tool("browser_snapshot", { tab: popId });
       check(other.ok && other.text.includes("second page"), "a snapshot with `tab` reads the other tab", other.text.slice(0, 300));
+      const popTitle = await titleOf(popId);
+      check(popTitle.startsWith("\u{1F7E2} "), "a tab the agent's page opened gets the green mark once the agent touches it", popTitle);
       check(client.current()?.targetId === fixtureTab, "the current tab did not move");
     }
 
@@ -202,6 +211,8 @@ async function main(): Promise<void> {
     const refused = await tool("browser_click", { ref: topRef });
     check(!refused.ok && refused.text.includes("handed to the user"), "a page-changing tool is refused on a handed-off tab", refused.text);
     check((await tool("browser_snapshot")).ok, "reading a handed-off tab still works");
+    const handedTitle = await titleOf(fixtureTab);
+    check(handedTitle.startsWith("\u{1F7E1} "), "a handed-off tab shows the yellow mark, and a read keeps it", handedTitle);
     const back = await tool("browser_takeover");
     check(back.ok, "the tab can be taken back", back.text);
     const afterBack = await tool("browser_click", { ref: topRef });

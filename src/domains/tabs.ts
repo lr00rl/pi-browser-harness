@@ -2,11 +2,11 @@ import { Type } from "typebox";
 import { type Result, err, ok } from "../util/result";
 import { defineBrowserTool, type ToolErr, type ToolOk } from "../util/tool";
 import type { BrowserClient } from "../client";
-import { safeJs } from "../util/js-template";
 import { reconcileOwnership } from "../cdp/ownership";
 import { GROUP_COLOR, HANDOFF_COLOR, taskGroupTitle, updateSessionGroup } from "../cdp/tab-group";
 import { cdpCallBrowser, evalJs, fromClient } from "./cdp-call";
 import { resolveControlledTargetId, resolveOwnedTargetId } from "./tab-resolve";
+import { HANDOFF_MARK, OWNED_MARK, titleMarkExpression } from "../util/title-mark";
 
 const BORROW_APPROVAL_TIMEOUT_MS = 60_000;
 const BORROW_BLOCKED_SCHEMES = [
@@ -253,20 +253,11 @@ export const closeTabTool = defineBrowserTool({
   },
 });
 
-// The title prefixes the harness puts on tabs it owns (see client.switchTab): working, and waiting for the user.
-const OWNED_MARK = "\u{1F7E2} ";
-const HANDOFF_MARK = "\u{1F7E1} ";
-
-// Swaps an owned tab's title prefix. Best effort: a page may rewrite its title at any time. Borrowed tabs belong to the
-// user and are never touched.
+// Swaps an owned tab's title prefix. Best effort: a page may rewrite its title at any time (the tool wrapper puts the
+// mark back after each page call). Borrowed tabs belong to the user and are never touched.
 const markTitle = async (client: BrowserClient, targetId: string, mark: string | null): Promise<void> => {
   if (!client.owns(targetId)) return;
-  const expression = safeJs`(function (marks, mark) {
-    var t = document.title;
-    for (var i = 0; i < marks.length; i++) if (t.indexOf(marks[i]) === 0) t = t.slice(marks[i].length);
-    document.title = (mark || "") + t;
-  })(${[OWNED_MARK, HANDOFF_MARK]}, ${mark})`;
-  await client.withTab(targetId, () => evalJs(client, expression));
+  await client.withTab(targetId, () => evalJs(client, titleMarkExpression(mark)));
 };
 
 const describeTab = (

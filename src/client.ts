@@ -17,6 +17,7 @@ import { seedProfileWindow } from "./profile/bind";
 import type { ProfilePin } from "./profile/store";
 import type { DaemonStatus, DialogInfo, PageInfo, PageInfoResult, TabInfo } from "./cdp/types";
 import { pageExpression } from "./util/js-source";
+import { HANDOFF_MARK, OWNED_MARK, titleMarkExpression } from "./util/title-mark";
 
 // REPL mode lets a later call declare the same const or let again, as the console does.
 export const evaluateParams = (
@@ -373,7 +374,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
     // Only decorate tabs created by the harness. Borrowed user tabs must not be modified just by attaching.
     if (owned) {
       await session.call("Runtime.evaluate", {
-        expression: safeJs`if(!document.title.startsWith('🟢'))document.title='🟢 '+document.title`,
+        expression: titleMarkExpression(ownership.handoffReason(targetId) !== undefined ? HANDOFF_MARK : OWNED_MARK),
       });
     }
     return ok(undefined);

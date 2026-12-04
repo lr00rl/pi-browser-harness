@@ -46,6 +46,9 @@ and tool-specific guidelines.
   browser_switch_tab with the exact targetId and allowUnowned:true.
 - Existing tabs require interactive user approval before they can be modified.
   Borrowed tabs are never added to ownership and must not be closed by the harness.
+- Your tabs' titles carry a \u{1F7E2} prefix (\u{1F7E1} while handed to the user) so the user
+  can tell them from their own. Never use document.title to pass data or signal
+  progress: \`page.evaluate\` and \`browser_execute_js\` await promises and return values.
 - End every reply that used the browser with one \`browser_finish\`, after the result
   is confirmed. It closes this session's tabs except those you keep (a result page as
   "deliverable", an unfinished page the user continues from as "handoff") and

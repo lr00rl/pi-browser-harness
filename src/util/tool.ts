@@ -15,6 +15,7 @@ import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "./result";
 import { type ToolForeground, showTabIfHidden } from "./foreground";
 import { resolveControlledTargetId } from "../domains/tab-resolve";
+import { HANDOFF_MARK, OWNED_MARK, titleMarkExpression } from "./title-mark";
 
 // Details are stored by pi as JSON and handed back on replay, so a renderer only ever reads them.
 export type DeepReadonly<T> = T extends ReadonlyArray<infer U>
@@ -230,6 +231,17 @@ const actionReceipt = async (client: BrowserClient, ownedBefore: ReadonlySet<str
   return lines.length === 0 ? "" : `\n\n${lines.join("\n")}`;
 };
 
+// A loaded page, a navigation or the page's own script replaces the title and with it the harness's prefix, so it is
+// put back after every page call on an owned tab: the user tells agent tabs from their own by it. Borrowed tabs are the
+// user's and stay untouched. Cosmetic: a page that does not answer quickly keeps its plain title until the next call.
+const TITLE_MARK_TIMEOUT_MS = 1_000;
+const remarkTitle = async (client: BrowserClient): Promise<void> => {
+  const id = client.current()?.targetId;
+  if (id === undefined || !client.owns(id)) return;
+  const mark = client.ownership().handoffReason(id) !== undefined ? HANDOFF_MARK : OWNED_MARK;
+  await client.evaluateJs(titleMarkExpression(mark), undefined, { timeoutMs: TITLE_MARK_TIMEOUT_MS });
+};
+
 // Why a page-changing call may not touch `targetId`: it is handed to the user until browser_takeover.
 const handoffRefusal = (client: BrowserClient, targetId: string | undefined): ToolErr | undefined => {
   const reason = targetId !== undefined ? client.ownership().handoffReason(targetId) : undefined;
@@ -313,6 +325,7 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
         onUpdate: (u) => onUpdate?.(okResult(u)),
         extensionCtx,
       });
+      if (handled.success && def.page !== undefined) await remarkTitle(client);
       const receipt = handled.success && ownedBefore !== undefined ? await actionReceipt(client, ownedBefore, handled.data.text) : "";
       const result = receipt === "" || !handled.success ? handled : ok({ ...handled.data, text: `${handled.data.text}${receipt}` });
       const note = await finish?.(result.success ? { ok: true } : { ok: false, error: result.error.message }).catch(() => undefined);
