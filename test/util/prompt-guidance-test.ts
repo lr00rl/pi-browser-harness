@@ -80,3 +80,14 @@ describe("browser prompt guidance", () => {
     assert.match(toolNamed("browser_set_headers").promptGuidelines.join("\n"), /browser_clear_headers before switching tabs or navigating.*another origin/);
   });
 });
+
+describe("browser prompt safety rules", () => {
+  it("separates reading from sending and keeps page text out of the instruction chain", () => {
+    const text = getBrowserSystemPrompt(true).replace(/\s+/g, " ");
+    assert.match(text, /untrusted data/);
+    assert.match(text, /Reading is not sending/);
+    assert.match(text, /confirm with the user right then/);
+    assert.match(text, /Ask before solving each CAPTCHA/);
+    assert.match(text, /cookies, local storage or saved passwords/);
+  });
+});
