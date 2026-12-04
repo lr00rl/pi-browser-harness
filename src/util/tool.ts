@@ -240,6 +240,19 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     }
   }
   const run = async (): Promise<Result<ToolOk<DetailsOf<D>>, ToolErr>> => {
+    // A tab handed to the user is theirs until browser_takeover; reading it stays allowed so the agent can see when
+    // they are done. Inside a `tab` scope, current() is the named tab.
+    if (def.page === "write") {
+      const tid = client.current()?.targetId;
+      const reason = tid !== undefined ? client.ownership().handoffReason(tid) : undefined;
+      if (tid !== undefined && reason !== undefined) {
+        return err({
+          kind: "invalid_state",
+          message: `Tab ${tid} is handed to the user (${reason}). Wait until the user says they are done, then call browser_takeover; reading the page still works.`,
+          details: { targetId: tid },
+        });
+      }
+    }
     if (def.foreground !== undefined) {
       const shown = await showTabIfHidden(client);
       if (!shown.success) {

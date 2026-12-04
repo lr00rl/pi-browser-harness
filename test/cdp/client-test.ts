@@ -229,3 +229,60 @@ describe("BrowserClient profile pin against a remote browser", () => {
     assert.deepEqual(client.profilePin(), PIN);
   });
 });
+
+describe("BrowserClient after its last tab is gone", () => {
+  test("re-attaches over the open socket instead of reconnecting", async () => {
+    const stub = createStubTransport({
+      "Target.setDiscoverTargets": ok({}),
+      "Target.getTargets": ok({ targetInfos: [{ targetId: "t1", type: "page", title: "One", url: "https://one.test/" }] }),
+      "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s2" })],
+      "Browser.getWindowForTarget": ok({ windowId: 7 }),
+      "Target.createTarget": ok({ targetId: "t3" }),
+      "Runtime.evaluate": ok({ result: { type: "string", value: PAGE_JSON } }),
+    });
+    let closes = 0;
+    const client = createBrowserClient({
+      namespace: "test",
+      transport: { ...stub.transport, close: () => { closes++; return stub.transport.close(); } },
+      remote: { cdpUrl: "ws://127.0.0.1:1/devtools/browser/abc", browserId: "abc" },
+      initialOwnership: { ownedTargetIds: ["t1"], harnessWindowTargetId: "t1" },
+    });
+    assert.equal((await client.start()).success, true);
+    stub.emit({ method: "Target.targetDestroyed", params: { targetId: "t1" } });
+    await flush();
+    assert.equal((await client.ensureAlive()).success, true);
+    assert.equal(closes, 0, "the daemon socket was kept");
+    assert.notEqual(client.current(), null);
+  });
+
+  test("hands out the blank tab it re-attached to instead of opening a second one", async () => {
+    const { stub, client } = await started({
+      "Target.createTarget": ok({ targetId: "t3" }),
+      "Target.getTargetInfo": ok({ targetInfo: { targetId: "t3", type: "page", title: "", url: "about:blank" } }),
+      "Page.navigate": ok({ frameId: "f" }),
+    });
+    stub.emit({ method: "Target.targetDestroyed", params: { targetId: "t1" } });
+    await flush();
+    assert.equal((await client.ensureAlive()).success, true);
+    const seeded = client.current()?.targetId;
+    const createsBefore = stub.calls.filter((c) => c.method === "Target.createTarget").length;
+    const opened = await client.newTab("https://next.test/");
+    assert.ok(opened.success);
+    assert.equal(opened.data, seeded);
+    assert.equal(stub.calls.filter((c) => c.method === "Target.createTarget").length, createsBefore, "no second tab was opened");
+    // Once handed out, the tab is an ordinary owned tab: the next newTab opens another.
+    const again = await client.newTab();
+    assert.equal(again.success, true);
+    assert.equal(stub.calls.filter((c) => c.method === "Target.createTarget").length, createsBefore + 1);
+  });
+});
+
+describe("BrowserClient.closeOwnedTabs", () => {
+  test("leaves a tab handed to the user open and forgets it", async () => {
+    const { stub, client } = await started({ "Target.closeTarget": ok({ success: true }) });
+    client.ownership().handOff("t1", "sign in");
+    await client.closeOwnedTabs();
+    assert.equal(stub.calls.filter((c) => c.method === "Target.closeTarget").length, 0);
+    assert.equal(client.owns("t1"), false);
+  });
+});

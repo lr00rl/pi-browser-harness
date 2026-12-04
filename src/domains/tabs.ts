@@ -1,8 +1,11 @@
 import { Type } from "typebox";
 import { type Result, err, ok } from "../util/result";
 import { defineBrowserTool, type ToolErr, type ToolOk } from "../util/tool";
-import { cdpCallBrowser, fromClient } from "./cdp-call";
-import { resolveOwnedTargetId } from "./tab-resolve";
+import type { BrowserClient } from "../client";
+import { safeJs } from "../util/js-template";
+import { GROUP_COLOR, HANDOFF_COLOR, updateSessionGroup } from "../cdp/tab-group";
+import { cdpCallBrowser, evalJs, fromClient } from "./cdp-call";
+import { resolveControlledTargetId, resolveOwnedTargetId } from "./tab-resolve";
 
 const BORROW_APPROVAL_TIMEOUT_MS = 60_000;
 const BORROW_BLOCKED_SCHEMES = [
@@ -227,5 +230,201 @@ export const closeTabTool = defineBrowserTool({
     const r = fromClient(await client.closeTab(resolved), "Target.closeTarget");
     if (!r.success) return r;
     return ok({ text: `Closed tab ${resolved}`, details: { targetId: resolved } });
+  },
+});
+
+// The title prefixes the harness puts on tabs it owns (see client.switchTab): working, and waiting for the user.
+const OWNED_MARK = "\u{1F7E2} ";
+const HANDOFF_MARK = "\u{1F7E1} ";
+
+// Swaps an owned tab's title prefix. Best effort: a page may rewrite its title at any time. Borrowed tabs belong to the
+// user and are never touched.
+const markTitle = async (client: BrowserClient, targetId: string, mark: string | null): Promise<void> => {
+  if (!client.owns(targetId)) return;
+  const expression = safeJs`(function (marks, mark) {
+    var t = document.title;
+    for (var i = 0; i < marks.length; i++) if (t.indexOf(marks[i]) === 0) t = t.slice(marks[i].length);
+    document.title = (mark || "") + t;
+  })(${[OWNED_MARK, HANDOFF_MARK]}, ${mark})`;
+  await client.withTab(targetId, () => evalJs(client, expression));
+};
+
+const describeTab = (
+  infos: ReadonlyArray<{ readonly targetId: string; readonly url: string; readonly title: string }>,
+  id: string,
+): string => {
+  const info = infos.find((t) => t.targetId === id);
+  return info === undefined ? id.slice(0, 8) : `${id.slice(0, 8)} ${info.url} "${info.title.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
+};
+
+// The tab a handoff or takeover names, or the current one.
+const targetOrCurrent = (client: BrowserClient, tab: string | undefined): Result<string, ToolErr> => {
+  if (tab !== undefined) return resolveControlledTargetId(client, tab);
+  const cur = client.current();
+  if (!cur) return err({ kind: "invalid_state", message: "No tab attached." });
+  if (!client.owns(cur.targetId) && !client.ownership().isBorrowed(cur.targetId)) {
+    return err({ kind: "invalid_state", message: `The current tab ${cur.targetId} is not one this session controls.` });
+  }
+  return ok(cur.targetId);
+};
+
+const KeepEntry = Type.Object({
+  tab: Type.String({ description: "An owned tab's id or unique 8+ hex prefix, or a borrowed tab's exact id." }),
+  as: Type.Union([Type.Literal("deliverable"), Type.Literal("handoff")], {
+    description:
+      "'deliverable': the page is itself the result (a created document, a filled cart, a submitted form, a page the user asked to see). 'handoff': the task is unfinished and the user or a later reply continues from this page.",
+  }),
+});
+
+const FinishArgs = Type.Object({
+  keep: Type.Optional(Type.Array(KeepEntry, {
+    description: "Tabs to leave open for the user. Every other tab this session opened is closed. Default: none.",
+  })),
+});
+
+export const finishTool = defineBrowserTool({
+  name: "browser_finish",
+  label: "Browser Finish",
+  description:
+    "End this reply's browser work: close every tab this session opened except those listed in `keep`, and release borrowed tabs. Kept, borrowed and handed-off tabs stay open and are no longer controlled by this session.",
+  promptSnippet: "Close this session's tabs when a task is done, keeping only result pages or pages the user continues from",
+  promptGuidelines: [
+    "Call browser_finish once, as the last browser call of every reply that used the browser, after the result is confirmed. Do not call browser tools after it in the same reply.",
+    "Keep nothing by default. Search results, sources, intermediate, error and login pages are closed once you have what you need, even if they helped answer.",
+    "A tab handed to the user with browser_handoff is always left open, kept or not.",
+  ],
+  parameters: FinishArgs,
+  concurrency: "serialized",
+  async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
+    const ownership = client.ownership();
+    const keep = new Map<string, "deliverable" | "handoff">();
+    // Every id is checked before anything is closed, so a typo closes nothing.
+    for (const entry of args.keep ?? []) {
+      const resolved = resolveControlledTargetId(client, entry.tab);
+      if (!resolved.success) return resolved;
+      keep.set(resolved.data, entry.as);
+    }
+    for (const id of ownership.handoffList()) if (!keep.has(id)) keep.set(id, "handoff");
+    const listed = await cdpCallBrowser(client, "Target.getTargets");
+    const infos = listed.success ? listed.data.targetInfos : [];
+    const closed: string[] = [];
+    const notClosed: string[] = [];
+    for (const id of ownership.list()) {
+      if (keep.has(id)) continue;
+      const r = await client.closeTab(id);
+      if (r.success) closed.push(id);
+      else notClosed.push(`${describeTab(infos, id)}: ${r.error.message}`);
+    }
+    const released: string[] = [];
+    const toRelease = [...keep.keys(), ...ownership.borrowedList().filter((id) => !keep.has(id))];
+    for (const id of toRelease) {
+      const role = keep.get(id);
+      const reason = ownership.handoffReason(id);
+      await markTitle(client, id, role === "handoff" ? HANDOFF_MARK : null);
+      const sid = client.session().sessionFor(id);
+      if (sid !== undefined) await client.session().detach(sid);
+      ownership.remove(id);
+      const label = role === "deliverable"
+        ? "result"
+        : role === "handoff"
+          ? `waiting for the user${reason !== undefined ? `: ${reason}` : ""}`
+          : "borrowed, released";
+      released.push(`  ${describeTab(infos, id)} (${label})`);
+    }
+    if (ownership.list().length === 0) {
+      ownership.setHarnessWindow(undefined);
+      ownership.setHarnessWindowId(undefined);
+    }
+    if (![...keep.values()].includes("handoff")) await updateSessionGroup(client, { color: GROUP_COLOR });
+    const lines = [`Finished: closed ${closed.length} tab${closed.length === 1 ? "" : "s"}.`];
+    if (released.length > 0) lines.push("Left open for the user:", ...released);
+    if (notClosed.length > 0) lines.push("Could not close (still owned; finish again once they load):", ...notClosed.map((l) => `  ${l}`));
+    return ok({
+      text: lines.join("\n"),
+      details: { closed, kept: [...keep.entries()].map(([id, as]) => ({ id, as })), notClosed: notClosed.length },
+    });
+  },
+});
+
+const HandoffArgs = Type.Object({
+  reason: Type.String({ description: "What the user has to do in the tab, in one short sentence (e.g. 'sign in to GitHub', 'solve the CAPTCHA')." }),
+  tab: Type.Optional(Type.String({ description: "The tab to hand over: an owned tab's id or 8+ hex prefix, or a borrowed tab's exact id. Default: the current tab." })),
+});
+
+export const handoffTool = defineBrowserTool({
+  name: "browser_handoff",
+  label: "Browser Handoff",
+  description:
+    "Hand a tab to the user for a step only they can do (a login without credentials they gave you, a CAPTCHA, 2FA, a permission prompt, a decision). Tools that change that page are refused until browser_takeover; reading it still works. The tab stays open at session shutdown.",
+  promptSnippet: "Hand a tab to the user for a login, CAPTCHA, 2FA or decision, then stop",
+  promptGuidelines: [
+    "After browser_handoff, end your turn: tell the user which tab (its title) and exactly what to do. Never guess credentials or work around the step.",
+    "When the user says they are done, call browser_takeover, then re-snapshot before acting.",
+  ],
+  parameters: HandoffArgs,
+  concurrency: "serialized",
+  async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
+    const target = targetOrCurrent(client, args.tab);
+    if (!target.success) return target;
+    const id = target.data;
+    client.ownership().handOff(id, args.reason);
+    await markTitle(client, id, HANDOFF_MARK);
+    await updateSessionGroup(client, { color: HANDOFF_COLOR });
+    const info = await cdpCallBrowser(client, "Target.getTargetInfo", { targetId: id });
+    const where = info.success ? ` (${info.data.targetInfo.url}, titled "${info.data.targetInfo.title}")` : "";
+    return ok({
+      text:
+        `Handed tab ${id}${where} to the user: ${args.reason}.\n` +
+        "Stop now. Tell the user which tab and what to do, and wait until they say it is done; then call browser_takeover. " +
+        "Tools that change this page are refused until then.",
+      details: { targetId: id, reason: args.reason },
+    });
+  },
+});
+
+const TakeoverArgs = Type.Object({
+  tab: Type.Optional(Type.String({ description: "The handed-over tab to take back. Default: the only handed-over tab, else the current tab." })),
+});
+
+export const takeoverTool = defineBrowserTool({
+  name: "browser_takeover",
+  label: "Browser Takeover",
+  description: "Take back a tab handed to the user with browser_handoff, once the user says they are done.",
+  promptSnippet: "Take back a tab after the user finished a handed-over step",
+  promptGuidelines: ["Only after the user says the handed-over step is done. Re-snapshot first: the page has changed."],
+  parameters: TakeoverArgs,
+  concurrency: "serialized",
+  async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
+    const ownership = client.ownership();
+    const waiting = ownership.handoffList();
+    let id: string;
+    if (args.tab !== undefined) {
+      const resolved = resolveControlledTargetId(client, args.tab);
+      if (!resolved.success) return resolved;
+      id = resolved.data;
+    } else if (waiting.length === 1 && waiting[0] !== undefined) {
+      id = waiting[0];
+    } else {
+      const cur = client.current()?.targetId;
+      if (cur === undefined || ownership.handoffReason(cur) === undefined) {
+        return err({
+          kind: "invalid_args",
+          message: waiting.length === 0
+            ? "No tab is handed to the user."
+            : `Several tabs are handed to the user; name one with tab: ${waiting.join(", ")}`,
+        });
+      }
+      id = cur;
+    }
+    if (ownership.handoffReason(id) === undefined) {
+      return err({ kind: "invalid_state", message: `Tab ${id} is not handed to the user.` });
+    }
+    ownership.takeBack(id);
+    await markTitle(client, id, OWNED_MARK);
+    if (ownership.handoffList().length === 0) await updateSessionGroup(client, { color: GROUP_COLOR });
+    return ok({
+      text: `Took tab ${id} back from the user. Re-snapshot before acting: the page has changed.`,
+      details: { targetId: id },
+    });
   },
 });

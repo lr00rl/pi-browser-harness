@@ -9,6 +9,12 @@ export type OwnershipRegistry = {
   unborrow(targetId: string): void;
   isBorrowed(targetId: string): boolean;
   borrowedList(): ReadonlyArray<string>;
+  // A tab handed to the user (a login, a CAPTCHA, a decision): tools that change the page refuse it until it is taken
+  // back, and session shutdown leaves it open. It stays owned or borrowed meanwhile. Not persisted.
+  handOff(targetId: string, reason: string): void;
+  takeBack(targetId: string): void;
+  handoffReason(targetId: string): string | undefined;
+  handoffList(): ReadonlyArray<string>;
   setHarnessWindow(targetId: string | undefined): void;
   harnessWindow(): string | undefined;
   setHarnessWindowId(windowId: number | undefined): void;
@@ -26,6 +32,7 @@ export const createOwnershipRegistry = (
 ): OwnershipRegistry => {
   const owned = new Set<string>(initial?.ownedTargetIds ?? []);
   const borrowed = new Set<string>();
+  const handedOff = new Map<string, string>();
   let harnessWindow: string | undefined = initial?.harnessWindowTargetId;
   let harnessWindowId: number | undefined = initial?.harnessWindowId;
   const listeners = new Set<() => void>();
@@ -45,6 +52,7 @@ export const createOwnershipRegistry = (
       if (!owned.has(targetId) && !borrowed.has(targetId) && harnessWindow !== targetId) return;
       owned.delete(targetId);
       borrowed.delete(targetId);
+      handedOff.delete(targetId);
       if (harnessWindow === targetId) harnessWindow = undefined;
       notify();
     },
@@ -59,6 +67,9 @@ export const createOwnershipRegistry = (
       for (const id of ids) {
         if (!borrowed.has(id)) owned.add(id);
       }
+      for (const id of [...handedOff.keys()]) {
+        if (!owned.has(id) && !borrowed.has(id)) handedOff.delete(id);
+      }
       notify();
     },
     borrow(targetId) {
@@ -68,12 +79,26 @@ export const createOwnershipRegistry = (
     },
     unborrow(targetId) {
       borrowed.delete(targetId);
+      if (!owned.has(targetId)) handedOff.delete(targetId);
     },
     isBorrowed(targetId) {
       return borrowed.has(targetId);
     },
     borrowedList() {
       return [...borrowed];
+    },
+    handOff(targetId, reason) {
+      if (!owned.has(targetId) && !borrowed.has(targetId)) return;
+      handedOff.set(targetId, reason);
+    },
+    takeBack(targetId) {
+      handedOff.delete(targetId);
+    },
+    handoffReason(targetId) {
+      return handedOff.get(targetId);
+    },
+    handoffList() {
+      return [...handedOff.keys()];
     },
     setHarnessWindow(targetId) {
       if (harnessWindow === targetId) return;

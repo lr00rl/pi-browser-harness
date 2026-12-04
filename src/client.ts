@@ -177,6 +177,15 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
     return pinIsLastUsedProfile(pin);
   };
 
+  // The tab attachFirstPage opened because no owned tab was left (after browser_finish, or the user closing them),
+  // while it is still blank. newTab hands it out instead of opening a second tab next to it.
+  let seedTargetId: string | undefined;
+  const attachFirstPage = async (): Promise<Result<{ readonly targetId: string; readonly sessionId: string }, CdpError>> => {
+    const before = new Set(ownership.list());
+    const picked = await session.attachFirstPage();
+    if (picked.success) seedTargetId = before.has(picked.data.targetId) ? undefined : picked.data.targetId;
+    return picked;
+  };
   const seedIfPinned = async (): Promise<Result<void, CdpError>> => {
     if (!activePin()) return ok(undefined);
     if ((await prepareTabGroups(api)).success) return ok(undefined);
@@ -223,7 +232,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
       await transport.close();
       return seeded;
     }
-    const attached = await session.attachFirstPage();
+    const attached = await attachFirstPage();
     if (!attached.success) {
       await transport.close();
       return attached;
@@ -247,7 +256,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   const reattach = async (): Promise<Result<void, CdpError>> => {
     const seeded = await seedIfPinned();
     if (!seeded.success) return seeded;
-    const reattached = await session.attachFirstPage();
+    const reattached = await attachFirstPage();
     if (reattached.success) {
       pageCaches.clear();
       return ok(undefined);
@@ -260,7 +269,10 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   // fails for a page-level reason (navigation in flight, a throwing page) still proves the session routes,
   // so it counts as alive; only a dead session id triggers a re-attach.
   const checkHealth = async (): Promise<Result<void, CdpError>> => {
-    if (transport.state() !== "open" || !session.current()) return restart();
+    if (transport.state() !== "open") return restart();
+    // The socket is fine but no tab is current: the last one was closed or handed back. Attaching to another (or a
+    // fresh) tab is enough; reconnecting would only drop and re-register with the daemon.
+    if (!session.current()) return reattach();
     if (Date.now() - lastHealth < HEALTH_TTL_MS) return ok(undefined);
     const probe = await session.callBrowser("Target.getTargets", {}, { timeoutMs: 2_000 });
     if (!probe.success) return restart();
@@ -367,8 +379,17 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
     return ok(undefined);
   };
 
+  // The seed tab, when it is still current, owned and blank: it was opened only so a session had a tab to stand on.
+  const blankSeed = async (): Promise<string | undefined> => {
+    const seed = seedTargetId;
+    if (seed === undefined || session.current()?.targetId !== seed || !ownership.has(seed)) return undefined;
+    const info = await session.callBrowser("Target.getTargetInfo", { targetId: seed });
+    return info.success && info.data.targetInfo.url.startsWith("about:blank") ? seed : undefined;
+  };
   const newTab = async (url?: string): Promise<Result<string, CdpError>> => {
-    const opened = await openAgentTab(api);
+    const reusable = await blankSeed();
+    seedTargetId = undefined;
+    const opened = reusable !== undefined ? ok(reusable) : await openAgentTab(api);
     if (!opened.success) return opened;
     const tabId = opened.data;
 
@@ -419,6 +440,11 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   const closeOwnedTabs = async (): Promise<void> => {
     for (const id of ownership.list()) {
       if (ownership.isBorrowed(id)) continue;
+      // A tab handed to the user is theirs to finish: leave it open and stop tracking it.
+      if (ownership.handoffReason(id) !== undefined) {
+        ownership.remove(id);
+        continue;
+      }
       const closed = await session.callBrowser("Target.closeTarget", { targetId: id });
       // A remote error means the browser answered (typically "no target with given id"): the tab is gone either way. A transport failure means nothing was closed, so keep the record for the next attempt.
       if (closed.success || closed.error.kind === "remote_error") ownership.remove(id);

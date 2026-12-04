@@ -46,8 +46,14 @@ and tool-specific guidelines.
   browser_switch_tab with the exact targetId and allowUnowned:true.
 - Existing tabs require interactive user approval before they can be modified.
   Borrowed tabs are never added to ownership and must not be closed by the harness.
-- Close owned tabs once no later step needs them; only owned tabs are cleaned up
-  automatically at session shutdown.
+- End every reply that used the browser with one \`browser_finish\`, after the result
+  is confirmed. It closes this session's tabs except those you keep (a result page as
+  "deliverable", an unfinished page the user continues from as "handoff") and
+  releases borrowed tabs. Keep nothing unless the user needs that live page.
+- When the user must act in the browser (a login without credentials they gave you,
+  a CAPTCHA, 2FA, a permission prompt, a decision), call \`browser_handoff\` with what
+  they must do, stop, and tell them which tab. Never guess credentials or work around
+  the step. After they say it is done, call \`browser_takeover\` and re-snapshot.
 - Never start a Chrome yourself (no \`Google Chrome --headless\`, no
   \`--remote-debugging-port\`, no \`open -a\`), and never kill one. If
   browser_setup reports that remote debugging is off or Chrome is not

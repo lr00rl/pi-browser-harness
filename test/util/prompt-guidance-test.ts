@@ -35,7 +35,9 @@ describe("browser prompt guidance", () => {
     assert.match(prompt, /Page changes/);
     assert.match(prompt, /this session's own tabs/);
     assert.match(prompt, /active tab\s+never changes/);
-    assert.match(prompt, /Close.*tabs/);
+    assert.match(prompt, /closes this session's tabs/);
+    assert.match(prompt, /browser_finish/);
+    assert.match(prompt, /browser_handoff/);
     assert.match(prompt, /serializ/);
     assert.match(prompt, /concurrent|parallel/);
     assert.match(prompt, /act on that tab without switching/);

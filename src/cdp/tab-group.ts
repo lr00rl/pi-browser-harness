@@ -20,7 +20,9 @@ import { sleep } from "../util/sleep";
 import { type CdpError, cdpError } from "./errors";
 
 const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "agent-tabs-extension");
-const GROUP_COLOR = "cyan";
+export const GROUP_COLOR = "cyan";
+// The group's colour while one of its tabs waits for the user (browser_handoff).
+export const HANDOFF_COLOR = "yellow";
 const WORKER_DEADLINE_MS = 3_000;
 const SPAWN_DEADLINE_MS = 8_000;
 const POLL_MS = 100;
@@ -281,6 +283,26 @@ export const openGroupedTab = async (client: BrowserClient, deps: TabGroupDeps =
     return spawned;
   }
   return err(cdpError("session_not_found", "the agent-tabs extension worker kept going away"));
+};
+
+// Recolours and/or renames this session's tab group, found by its current title. Best effort: without a live group
+// (tab groups off, or no tab opened yet) nothing happens and false is returned. A rename becomes the session's title,
+// so the next agent tab joins the same group.
+export const updateSessionGroup = async (
+  client: BrowserClient,
+  change: { readonly color?: string; readonly title?: string },
+): Promise<boolean> => {
+  const sessionId = states.get(client)?.sessionId;
+  const title = client.tabGroupTitle();
+  if (sessionId === undefined || title === undefined) return false;
+  const updated = await evaluateOnWorker(
+    client,
+    sessionId,
+    safeJs`chrome.tabGroups.query({ title: ${title} }).then((gs) => Promise.all(gs.map((g) => chrome.tabGroups.update(g.id, ${change})))).then((gs) => gs.length)`,
+  );
+  if (!updated.success || typeof updated.data !== "number" || updated.data === 0) return false;
+  if (change.title !== undefined) client.setTabGroupTitle(change.title);
+  return true;
 };
 
 // A grouped tab sits in the user's window, so selecting it would change the tab the user is looking at.
