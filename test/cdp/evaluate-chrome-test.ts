@@ -83,22 +83,29 @@ describe("Runtime.evaluate params against real Chrome", { skip: chromePath === u
 
   before(async () => {
     profile = mkdtempSync(join(tmpdir(), "pbh-eval-"));
+    // Its own process group, so cleanup can stop Chrome's helper processes too.
     chrome = spawn(chromePath ?? "", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], {
+      detached: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
     page = await openPage(await devtoolsPort(chrome));
   });
 
-  // Chrome keeps writing its profile until it exits, so the folder is removed only after that.
+  // Chrome and its helper processes keep writing the profile until they exit (on macOS this outlived the main
+  // process and the folder removal failed with ENOTEMPTY), so the whole group is stopped before the folder goes.
   after(async () => {
     page?.close();
     const proc = chrome;
-    if (proc?.exitCode === null) {
+    if (proc?.exitCode === null && proc.pid !== undefined) {
       const exited = new Promise((resolve) => proc.once("exit", resolve));
-      proc.kill();
+      try {
+        process.kill(-proc.pid, "SIGKILL");
+      } catch {
+        proc.kill("SIGKILL");
+      }
       await exited;
     }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   });
 
   const run = (src: string): Promise<unknown> => {

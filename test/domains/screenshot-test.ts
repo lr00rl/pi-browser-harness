@@ -180,7 +180,8 @@ describe("browser_screenshot renderResult", () => {
 
   test("a missing file falls back to the saved-path text", () => {
     const path = join(tmpdir(), `bh-missing-${process.pid}.png`);
-    const text = renderedText(render(result(path, "png"), false));
+    // Wide enough for the whole line: macOS temp paths are long enough to wrap at the default 80 cells.
+    const text = renderedText(render(result(path, "png"), false), 1000);
     assert.equal(text, `Screenshot saved: ${path}`);
   });
 
