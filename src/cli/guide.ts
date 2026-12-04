@@ -8,11 +8,11 @@ tools and rules as the pi browser harness. Use it when a task needs the user's s
 
 ## Run a script
 
-  pbh run <<'EOF'
+  pbh run <<'JS'
   const tab = await browser.newTab("https://example.com");
   await tab.waitFor({ text: "Example Domain" });
   return await tab.snapshot();
-  EOF
+  JS
 
 Each run is a new process: JavaScript variables do not survive, but the session's tabs do, until a script calls
 browser.finish(). The session is this working directory (or --session <name>). Return a string or JSON data; it is

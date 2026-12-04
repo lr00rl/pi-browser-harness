@@ -2,71 +2,53 @@
 
 ![pi-browser-harness](https://raw.githubusercontent.com/lr00rl/pi-browser-harness/main/assets/hero.png)
 
-**Browser control for [pi](https://github.com/badlogic/pi-mono) agents, in the Chrome you're already using.**
+**Let [pi](https://github.com/badlogic/pi-mono) agents work in the Chrome you are already using, without getting in your way.**
 
-Your profile, your logins, your cookies. The agent reads pages as an accessibility tree with stable
-element handles, fills forms that React won't revert, captures network traffic and console errors,
-searches the web, and drops to raw CDP when the tools run out. 43 tools over a single CDP connection:
-no MCP hop, no second browser, no extra API keys. 16 of them (the reads, plus setup, scripts and
-recipes) run in parallel; the other 27 change the page or the browser and run one at a time.
+The agent works in your own browser: your profiles, logins and extensions, with no second browser and no data
+migration. Its tabs open in the background of your window and never take focus. It knows which tabs are its own,
+borrows one of yours only after you approve, ends each task by closing what it opened, and hands a tab to you when
+a step is yours to do (a login, a CAPTCHA, a decision). Pages are read as an accessibility tree with stable element
+refs, so the agent rarely needs screenshots. 46 tools run over one connection to Chrome; 16 only read and run in
+parallel, the other 30 change the page or the browser and run one at a time. The same browser is available to
+other agents (Claude Code, Codex, a shell script) through the `pbh` command.
 
-## This fork
+This project started from [amankumarsingh77/pi-browser-harness](https://github.com/amankumarsingh77/pi-browser-harness)
+0.16.0 and is now developed on its own. It aims at one person's daily Chrome shared with several agents, rather than
+at a general-purpose automation browser. Fixes from the original are merged when they fit.
 
-This repository is a fork of [amankumarsingh77/pi-browser-harness](https://github.com/amankumarsingh77/pi-browser-harness),
-built on its 0.16.0 release. It adds four things:
+What sets it apart:
 
-- **Borrowing an existing tab needs your approval.** `browser_switch_tab` touches a tab the harness did not
-  open only when given the tab's full target ID with `allowUnowned:true`, and only after you approve an
-  interactive prompt that names the tab. A borrowed tab is never added to the harness's tabs and never closed by it.
-- **Agent tabs open in the background of your window.** When the pinned profile is the one Chrome last used,
-  agent tabs open as unselected background tabs in your current window, so Chrome is never relaunched for the
-  profile and the tab you are looking at never changes.
-- **Tab groups are opt-in.** `PI_BROWSER_TAB_GROUPS=1` files each session's tabs under one tab group
-  (`pi · <project> · <id>`). It is off by default.
-- **A taken-over DevTools port is refused.** When the browser answering on the port is not the one that wrote
-  `DevToolsActivePort`, discovery stops with a message telling the agent to ask you instead of attaching,
-  killing or launching a browser.
-
----
-
-## How it compares
-
-| | **pi-browser-harness** | Playwright MCP | Puppeteer MCP | Stagehand |
-|---|---|---|---|---|
-| **Browser** | Your running Chrome — real profile, live sessions | Launches a clean instance | Launches a clean instance | Launches a clean instance |
-| **Element targeting** | AX-tree refs (`[eN]`) that re-resolve at action time; coordinate and selector fallbacks | Selectors / AX locators | CSS selectors | LLM-inferred selectors |
-| **Input dispatch** | Compositor-level CDP input — works through iframes, shadow DOM, cross-origin frames | DOM-level | DOM-level | DOM-level |
-| **Framework-safe writes** | `browser_type` types with real input events, reads the value back, and falls back to the native setter when typing doesn't take | Native fill | Manual | Native fill |
-| **Transport** | Native pi extension, in-process | MCP / JSON-RPC round trip | MCP / JSON-RPC round trip | In-process + its own LLM calls |
-| **Extra credentials** | None | None | None | Its own model API key |
-| **Concurrency** | Reads run in parallel; mutations auto-serialize through a shared mutex | Sequential | Sequential | Sequential |
-| **Isolation** | Dedicated background Chrome window that never takes focus; existing tabs require explicit approval | N/A (own browser) | N/A | N/A |
-| **Terminal output** | Inline screenshots and `Ctrl+O`-expandable tool results | Plain text | Plain text | Plain text |
-| **Escape hatch** | `browser_run_script` — raw CDP + full Node in one call | — | — | — |
-
-<sub>Reflects each project's default configuration. Corrections welcome via PR.</sub>
-
-**The short version:** if you live in pi and want an agent driving the same Chrome you're already
-signed into, this is the one that fits.
-
----
+- **Your Chrome, in the background.** Agent tabs are unselected background tabs in your window (or in a background
+  window of the pinned profile); no tool brings Chrome forward unless you turn background mode off.
+- **A tab contract.** Owned tabs, borrowed tabs (only with your approval, never closed), `browser_finish` at the end
+  of every task, and `browser_handoff` / `browser_takeover` for steps only you can do.
+- **Several agents at once.** Every pi session shares one daemon and one Chrome connection, so Chrome asks to allow
+  remote debugging once. Each session owns its tabs, and every page tool takes a `tab` argument, so subagents do
+  not fight over the current tab.
+- **Several steps per call.** `browser_run_script` gives a script `page` and `browser` handles over the same tools,
+  so a known sequence runs in one call and returns a fresh snapshot.
+- **Honest diagnostics.** `/browser-status` shows the daemon's pid, uptime, whether it runs the current code, the
+  Chrome link state and whether macOS lets pi read Chrome's DevTools port file.
 
 ## Install
 
 ```bash
-pi install git:github.com/lr00rl/pi-browser-harness
+git clone https://github.com/lr00rl/pi-browser-harness.git
+cd pi-browser-harness && npm ci
+pi install "$(pwd)"
 ```
 
-The npm package `pi-browser-harness` is the upstream release and does not include this fork's additions.
+pi then loads the extension from that directory, so whatever branch is checked out there is what pi runs. The npm
+package `pi-browser-harness` is the original project and has none of this one's changes.
 
-Then enable remote debugging in your browser — either open `chrome://inspect/#remote-debugging`
-(or `brave://inspect`, `edge://inspect`), tick **Discover network targets**, and click **Allow** —
-or relaunch the browser with `--remote-debugging-port=9222`.
+Then enable remote debugging in your browser: open `chrome://inspect/#remote-debugging` (or `brave://inspect`,
+`edge://inspect`), tick **Discover network targets**, and click **Allow**. Or relaunch the browser with
+`--remote-debugging-port=9222`.
 
-Finally, run `/browser-setup` in pi to connect. It's a one-time step — the connection survives across
-pi sessions and reconnects on its own when Chrome restarts.
+Finally, run `/browser-setup` in pi to connect. It is a one-time step: the connection survives across pi sessions
+and reconnects on its own when Chrome restarts.
 
-The first time you connect, you'll be asked which browser profile the agent should work in:
+The first time you connect, you are asked which browser profile the agent should work in:
 
 ```
 Select the browser profile the agent should use
@@ -76,12 +58,15 @@ Select the browser profile the agent should use
     — Clear selection (use whichever window is focused) —
 ```
 
-That choice is saved to `~/.pi/agent/browser-harness.json` and reused by every project until you
-change it with `/browser-profile`. It decides which logins, cookies, and extensions the agent works
-with, so pinning it keeps runs reproducible. Skip the prompt and the harness behaves as it always
-did: tabs open in whichever profile currently has focus.
+That choice is saved to `~/.pi/agent/browser-harness.json` and reused by every project until you change it with
+`/browser-profile`. It decides which logins, cookies and extensions the agent works with. Skip the prompt and tabs
+open in whichever profile currently has focus.
 
-**Requires:** pi (latest) · Node.js ≥ 22 · Chrome, Chromium, Brave, or Edge
+**Requires:** pi (latest), Node.js 22 or later, and Chrome, Chromium, Brave or Edge.
+
+On macOS, the terminal that started pi (or the tmux server pi runs in) must be allowed to read the browser's
+profile folder, where Chrome writes its DevTools port. If `/browser-setup` says `DevToolsActivePort exists but could
+not be read`, give that terminal Full Disk Access in System Settings, then quit and reopen it.
 
 ---
 
@@ -96,7 +81,7 @@ interactive element carries a stable ref (`[eN]`) plus click coordinates `@(x,y)
 [e12] button   "Create account" @(456,412)
 ```
 
-Pass the ref — not the coordinates — to `browser_click`, `browser_type`, `browser_select_option`,
+Pass the ref, not the coordinates, to `browser_click`, `browser_type`, `browser_select_option`,
 `browser_focus`, `browser_upload_file`, or `browser_dispatch_key`. Refs are keyed to element
 identity, so they re-resolve position at action time and survive the re-renders that SPA forms
 trigger on every keystroke. Coordinates go stale the moment the layout reflows. `browser_click` by ref
@@ -106,20 +91,20 @@ an `x`/`y` outside the viewport is refused instead of clicking nothing.
 Three things follow from that:
 
 - **Never screenshot to find a click target.** The snapshot already has refs and coordinates.
-- **Mutating calls append a "Page changes" diff.** Read it to confirm the step landed — a panel
-  closed, a new `[eN]` appeared — instead of taking a screenshot to check.
+- **Mutating calls append a "Page changes" diff.** Read it to confirm the step landed (a panel
+  closed, a new `[eN]` appeared) instead of taking a screenshot to check.
 - **`"ref is stale"` means the page changed.** Re-snapshot for fresh refs; don't retry blindly.
 
 ### Which tool answers your question
 
 | You need to know… | Reach for |
 |---|---|
-| What's on the page, what's clickable | `browser_snapshot` — the default |
-| One element's text, value, or geometry | `browser_execute_js` — one round trip |
+| What's on the page, what's clickable | `browser_snapshot`, the default |
+| One element's text, value, or geometry | `browser_execute_js`, one round trip |
 | An article's readable content | `browser_read_page` |
 | Why nothing happened after an action | `browser_console` |
 | What the page requested over the network | `browser_network_requests` |
-| Whether something *rendered* correctly | `browser_screenshot` — last resort, pixels only |
+| Whether something *rendered* correctly | `browser_screenshot`, last resort, pixels only |
 
 ---
 
@@ -129,9 +114,9 @@ Three things follow from that:
 
 | Tool | Purpose |
 |---|---|
-| `browser_snapshot` | **Default.** Accessibility tree with `[eN]` refs and `@(x,y)` per interactive element. Optional `includeScreenshot`. |
-| `browser_execute_js` | Surgical DOM reads — text, attributes, `getBoundingClientRect()`. Cheapest precise read. |
-| `browser_page_info` | URL, title, viewport, scroll position — or the pending JS dialog, if one is blocking. |
+| `browser_snapshot` | **Default.** Accessibility tree with `[eN]` refs and `@(x,y)` per interactive element. Same-site iframes are included under their iframe node, with working refs. `scope:"viewport"` shows only what is on screen and counts the rest. Optional `includeScreenshot`. |
+| `browser_execute_js` | Surgical DOM reads: text, attributes, `getBoundingClientRect()`. Cheapest precise read. |
+| `browser_page_info` | URL, title, viewport, scroll position, or the pending JS dialog, if one is blocking. |
 | `browser_console` | JS errors and console output. Pass `sinceSeq` from the previous `nextCursor` to see only what an action caused. |
 | `browser_screenshot` | PNG/JPEG capture. For verifying visual rendering only. |
 
@@ -150,7 +135,7 @@ Both run in isolated tabs and never disturb your current page.
 |---|---|
 | `browser_click` | Click by `ref` (preferred) or viewport `x`/`y`. Compositor-level, so iframes and shadow DOM work. |
 | `browser_select_option` | Choose in a native `<select>` by value, label, or index. Returns available options on no match. |
-| `browser_focus` | Deterministic `.focus()` — no coordinate accuracy needed. |
+| `browser_focus` | Deterministic `.focus()`; no coordinate accuracy needed. |
 | `browser_type` | Enter text into a field by `ref`/selector (replaces its value; `clear:false` appends) or into the focused element. Real input events, so autocomplete opens; returns the value read back. |
 | `browser_press_key` | Press a key with an optional modifier bitfield. |
 | `browser_dispatch_key` | Synthetic DOM `KeyboardEvent` on one element, for pages that ignore raw CDP keys. |
@@ -166,6 +151,12 @@ Both run in isolated tabs and never disturb your current page.
 | `browser_go_back` / `browser_go_forward` / `browser_reload` | History. |
 | `browser_list_tabs` / `browser_current_tab` | List tabs (`scope:"owned"` by default) and inspect the attached one. |
 | `browser_switch_tab` / `browser_close_tab` | Switch owned tabs, or borrow an existing tab with `allowUnowned:true`; close owned tabs only. |
+| `browser_finish` | End a task: close this session's tabs except the ones kept as a result (`deliverable`) or for you to continue (`handoff`), and release borrowed tabs. |
+| `browser_handoff` / `browser_takeover` | Hand a tab to you for a login, CAPTCHA, 2FA or decision, then take it back once you are done. |
+
+Every tool that acts on a page also takes an optional `tab`: an owned tab's id or 8+ hex prefix, or a borrowed
+tab's exact id. The tool then acts on that tab without changing the session's current tab. Page-changing tools end
+their result with a short receipt naming any tab the action opened and any JavaScript dialog it left open.
 
 ### Waiting and dialogs
 
@@ -181,7 +172,7 @@ Both run in isolated tabs and never disturb your current page.
 | Tool | Purpose |
 |---|---|
 | `browser_network_requests` | Requests captured on the current tab since attach. Filter by URL, method, status, resource type, or recency; optional response bodies. |
-| `browser_http_get` | Plain GET outside the browser. Much faster than navigate-then-read for JSON APIs — but no JS rendering. |
+| `browser_http_get` | Plain GET outside the browser. Much faster than navigate-then-read for JSON APIs, but no JS rendering. |
 | `browser_set_headers` | Set extra HTTP request headers on the current owned tab. Values are not echoed in output. |
 | `browser_clear_headers` | Clear extra HTTP request headers from the current owned tab. |
 
@@ -202,10 +193,10 @@ tabs or navigating the tab to another origin.
 
 | Tool | Purpose |
 |---|---|
-| `browser_run_script` | Run a temporary script with raw CDP and full Node access. See [Extending](#extending). |
+| `browser_run_script` | Run a script that drives the browser through `page` and `browser` handles (the same tools), with Node access and raw CDP when needed. See [Scripts](#scripts-several-steps-in-one-call). |
 | `browser_save_recipe` | Save the browser task the agent just finished as a replayable recipe. See [Saved recipes](#saved-recipes). |
 | `browser_run_recipe` | Replay a saved recipe with no model calls, or list recipes when called with no name. |
-| `browser_setup` | Agent-callable setup. Idempotent — how the agent recovers from `not initialized` on its own. |
+| `browser_setup` | Agent-callable setup. Idempotent; this is how the agent recovers from `not initialized` on its own. |
 
 `browser_snapshot`, `browser_network_requests`, `browser_console`, `browser_execute_js`,
 `browser_web_search`, and `browser_read_page` ship custom TUI rendering: compact by default,
@@ -228,7 +219,7 @@ browser_select_option({ ref: "e9", label: "India" })
 browser_click({ ref: "e12" })                       // re-resolves position even after reflow
 ```
 
-Each mutating call returns a "Page changes" diff — that's your confirmation the step landed.
+Each mutating call returns a "Page changes" diff; that is your confirmation the step landed.
 
 ### Extract data
 
@@ -363,16 +354,94 @@ browser-process crash. Set `PI_BROWSER_TAB_GROUPS=1` to opt in.
 defaults to `scope:"owned"` (pass `scope:"all"` to inspect other tabs); `browser_switch_tab` accepts
 an existing tab only when you pass its full target ID with `allowUnowned:true` and approve the
 interactive confirmation. Borrowed tabs remain outside the ownership registry, are never closed by
-this extension, and are not decorated. Owned tabs are closed at session shutdown, so nothing stale
-accumulates in your browser. `browser_run_script` is a raw CDP escape hatch and can bypass these
-browser-tool ownership checks, so use it only for scripts the user explicitly requested.
+this extension, and are not decorated. The agent closes its tabs with `browser_finish` at the end of each task, and
+whatever is still owned is closed at session shutdown, except a tab handed to you. The `page` and `browser` handles
+of a script go through the same checks; the raw `daemon` handle does not, so the agent uses it only when you ask.
+
+**Named tabs for subagents.** A pi session's current tab is shared by every agent in that session. Page tools take a
+`tab` argument and then act on that tab inside their own scope, so two subagents can work on two tabs at the same
+time without switching the current tab under each other.
+
+---
+
+## Ending a task, and handing steps to you
+
+Every reply that used the browser ends with one `browser_finish`. It closes the tabs the session opened, except the
+ones the agent keeps: a **deliverable** (the page is the result you asked for, such as a filled cart or a created
+document) or a **handoff** (the task is unfinished and you, or a later reply, continue from that page). Kept and
+borrowed tabs are released: they stay open and the session stops controlling them. pi sessions can run for days, so
+cleaning up per task rather than at shutdown keeps your window usable.
+
+When a step is yours (a login the agent has no credentials for, a CAPTCHA, 2FA, a permission prompt, a decision),
+the agent calls `browser_handoff` with what you need to do and stops. Until `browser_takeover`, tools that change
+that page are refused, while reads still work so the agent can see when you are done. The tab's title marker turns
+yellow, and with tab groups on, so does the session's group. A handed-off tab is never closed by the session.
+
+```mermaid
+stateDiagram-v2
+  [*] --> owned: browser_new_tab, or a popup from an owned tab
+  [*] --> borrowed: switch_tab allowUnowned, you approve
+  owned --> handoff: browser_handoff
+  borrowed --> handoff: browser_handoff
+  handoff --> owned: browser_takeover
+  handoff --> borrowed: browser_takeover
+  owned --> closed: browser_finish, not kept
+  owned --> released: browser_finish, kept
+  borrowed --> released: browser_finish
+  handoff --> released: browser_finish
+```
+
+## Scripts: several steps in one call
+
+When the next steps are already clear, one `browser_run_script` replaces a chain of tool calls. The script gets
+`page` (the current tab) and `browser`, whose methods call the regular tools, so lanes, `tab` scoping, ownership,
+borrow approval, the handoff gate and receipts all apply:
+
+```js
+// <tmpdir>/checkout.js
+const tab = await browser.newTab("https://shop.example/cart");
+await tab.waitFor({ text: "Your cart" });
+await tab.click("e14");                       // a ref from an earlier snapshot of this page
+await tab.fill("input[name=coupon]", "SPRING");
+await tab.press("Enter");
+await tab.waitFor({ text: "Coupon applied" });
+return await tab.snapshot({ scope: "viewport" });
+```
+
+Page methods: `snapshot`, `click(ref | {x, y})`, `type`, `fill`, `select`, `check`, `press`, `goto`, `back`,
+`forward`, `reload`, `waitFor`, `waitForLoad`, `scroll`, `screenshot` (returns the file path), `readPage`,
+`evaluate(fn, arg)` (returns the value) and `call(toolName, args)` for anything else. `browser` has `tabs`, `newTab`,
+`page(id)`, `finish(keep)` and `call`. A script may return any value; strings and JSON data become the result. The raw
+client is still there as `daemon` for CDP the handles do not cover (see [Extending](#extending)).
+
+## pbh: the same browser for other agents
+
+`bin/pbh` runs a browser script from any shell through the same daemon, tools and rules. Link it onto your `PATH`
+(`ln -s "$(pwd)/bin/pbh" ~/bin/pbh`) and run:
+
+```bash
+pbh run <<'JS'
+const tab = await browser.newTab("https://example.com");
+await tab.waitFor({ text: "Example Domain" });
+return await tab.snapshot();
+JS
+```
+
+Each working directory (or `--session <name>`) is its own session: its tabs persist between runs until a script
+calls `browser.finish()` or you run `pbh finish`. `pbh status` shows the daemon and the session's tabs, and
+`pbh guide` prints a usage guide that matches the installed code. Without a UI, pbh cannot ask you to approve
+borrowing one of your tabs, so it only works in tabs it opens.
+
+For agent hosts that load skills (Claude Code, Codex and others), `agent-skill/pbh/SKILL.md` is a thin entry skill
+that tells the agent to run `pbh guide`. Nothing is installed into those hosts for you; they keep their own browser
+extensions, and whether to add this skill is your choice.
 
 ---
 
 ## Extending
 
 When the built-in tools can't express a workflow, write a script and run it. It executes inside the
-harness process with a live CDP handle — far faster than chaining tool calls.
+harness process with a live CDP handle, far faster than chaining tool calls.
 
 ```js
 write("<tmpdir>/scrape.js", `
@@ -477,6 +546,15 @@ and their `renderResult` (if any) sees it untyped.
 
 ### Known limits
 
+- **Cross-site iframes.** They run in their own process as separate targets, so snapshots do not include them.
+  Use `browser_execute_js` with the iframe's `targetId`, or click by coordinates.
+- **Tab groups are opt-in.** The only real-Chrome run of `Extensions.loadUnpacked` crashed the browser; until
+  that is understood, `PI_BROWSER_TAB_GROUPS=1` is required.
+- **One "Allow" per daemon start.** Chrome asks to allow every new remote-debugging connection. The daemon keeps
+  one connection for all pi sessions and stays up for 12 idle hours, so this comes back only after a restart.
+- **macOS privacy.** Chrome's DevTools port file sits in its profile folder, which macOS 27 lets only approved apps
+  read. Grant Full Disk Access to the terminal that started pi (for tmux: the terminal that started the tmux server).
+
 Two extension points are documented but not implemented; the escape hatches that exist today are
 listed with each.
 
@@ -497,9 +575,10 @@ listed with each.
 |---|---|
 | `/browser-setup` | Connect pi to your browser. Run once; idempotent. |
 | `/browser-profile` | Pick which browser profile the agent works in. Remembered across sessions. |
-| `/browser-background` | On by default in this fork: the browser is never brought forward. `off` lets a tool that needs the page on screen bring a hidden tab forward. Remembered across sessions. See [Working in the background](#working-in-the-background). |
-| `/browser-status` | Connection state, selected profile, background mode, and current page. |
-| `/browser-reload-daemon` | Force a client restart. Rarely needed — the transport reconnects on its own. |
+| `/browser-background` | On by default: the browser is never brought forward. `off` lets a tool that needs the page on screen bring a hidden tab forward. Remembered across sessions. See [Working in the background](#working-in-the-background). |
+| `/browser-status` | Connection state, selected profile, background mode, the daemon's pid, uptime and whether it runs this checkout's code, the Chrome link, whether `DevToolsActivePort` is readable, and the current page. |
+| `/browser-restart-daemon` | Stop the shared daemon and start this checkout's. Use it when `/browser-status` says the daemon's code changed. Every pi session loses its connection for a moment and Chrome asks to allow remote debugging again, so it asks first. |
+| `/browser-reload-daemon` | Reconnect this session to the daemon. It does not restart the daemon. Rarely needed: the transport reconnects on its own. |
 | `/browser-recipe` | Replay a saved recipe: `/browser-recipe NAME key=value`. No name lists recipes. |
 
 | Flag / variable | Effect |
@@ -519,12 +598,13 @@ listed with each.
 ## Anti-patterns
 
 - **Don't launch your own browser.** You're attached to the user's real Chrome.
-- **Don't type credentials.** Hit an auth wall — stop and ask.
+- **Don't type credentials.** At an auth wall, call `browser_handoff` and stop.
+- **Don't leave tabs behind.** End each task with `browser_finish`.
 - **Don't screenshot to understand a page, find coordinates, or read a value.** `browser_snapshot`
   and `browser_execute_js` are cheaper and exact.
 - **Don't guess CSS selectors** when a snapshot ref exists.
 - **Don't sleep to wait.** `browser_wait_for` is deterministic; `browser_wait` is a last resort.
-- **Don't ignore dialogs.** They freeze the page's JS thread — `browser_page_info` reports them,
+- **Don't ignore dialogs.** They freeze the page's JS thread; `browser_page_info` reports them,
   `browser_handle_dialog` clears them.
 
 ---
@@ -539,7 +619,7 @@ pi-browser-harness  ──►  daemon (Unix socket / named pipe)  ──►  Chr
                               CDP WebSocket
 ```
 
-A long-lived daemon owns the CDP connection, so it outlives individual pi sessions — which is why
+A long-lived daemon owns the CDP connection, so it outlives individual pi sessions, which is why
 you only see Chrome's "Allow Remote Debugging" prompt once. `browser_run_script` executes in the
 harness process with direct daemon and Node access.
 
@@ -587,7 +667,7 @@ that machine's disk; the agent works in whichever window is focused.
 
 ### Working in the background
 
-In this fork background mode is **on by default**: the harness never brings Chrome, one of its windows
+Background mode is **on by default**: the harness never brings Chrome, one of its windows
 or one of its tabs to the front. Agent tabs are opened in the background (see
 "Staying out of your way" under [Concurrency and isolation](#concurrency-and-isolation)), and every tool is sent to the tab
 as it is, hidden or not. `/browser-status` shows the setting.
@@ -606,7 +686,7 @@ is saved with your profile selection and applies to every later session.
 | `browser_scroll` | Wheel on a visible tab; a hidden tab is scrolled from inside the page | A hidden tab is brought forward, then wheeled |
 
 Measured on Chrome 157 on macOS: clicks, typing and screenshots on a hidden or background tab neither
-raised Chrome nor failed, and only wheel input did not reach a hidden tab. Upstream reports that on
+raised Chrome nor failed, and only wheel input did not reach a hidden tab. The original project reports that on
 Chrome 153 on Linux a press raises Chrome and a never-shown tab's capture does not return; if you see
 either, turn background mode off for that task.
 
@@ -617,7 +697,10 @@ either, turn background mode off for that task.
 | `DevToolsActivePort not found` | Open `chrome://inspect/#remote-debugging`, tick **Discover network targets**, click **Allow**. Or relaunch with `--remote-debugging-port=9222`. |
 | `No browser found` | No browser process on this machine and nothing answering on the DevTools port. Open Chrome/Brave/Edge, then `/browser-setup`. For a browser on another machine, see [Browser on another machine](#browser-on-another-machine). Setup offers to open a closed browser itself; see [When the browser is closed](#when-the-browser-is-closed) for when it does not. |
 | `Opened <browser>, but it did not start` | Setup launched the browser but nothing came up within 15s (often no display). Open it yourself, then `/browser-setup`. |
-| `Browser harness not initialized` | Run `/browser-setup` — or let the agent call `browser_setup` itself. |
+| `Browser harness not initialized` | Run `/browser-setup`, or let the agent call `browser_setup` itself. |
+| `DevToolsActivePort exists but could not be read` | macOS denied the read. Give the terminal that started pi (or its tmux server) Full Disk Access, quit and reopen it, then `/browser-setup`. `/browser-status` shows the current state. |
+| `/browser-status` says the daemon's code changed | It still runs the code it started with. Run `/browser-restart-daemon`. |
+| `Tab … is handed to the user` | The agent handed that tab to you. Finish the step, tell the agent, and it calls `browser_takeover`. |
 | `ref is stale` | The page re-rendered. Re-run `browser_snapshot` for fresh refs. |
 | Page looks loaded but content is missing | SPA still rendering. Use `browser_wait_for({ selector })`, not a fixed sleep. |
 | Click did nothing | Check `browser_console` for a thrown error, then `browser_network_requests` for a failed call. |
@@ -625,7 +708,7 @@ either, turn background mode off for that task.
 | No `[eN]` ref for your target | The element wasn't exposed as interactive. Fall back to a CSS `selector`, or `browser_execute_js` with `getBoundingClientRect()`. |
 | Connected but the wrong browser responds | A stale `DevToolsActivePort` file. Quit every Chromium-family browser, reopen one, then `/browser-setup`. |
 | Agent acts as the wrong account | No profile is pinned, so tabs open in whichever profile has focus. Run `/browser-profile` and pick one. |
-| `couldn't open a window in "…" automatically` | The profile window couldn't be opened for you. Open that profile from the browser's profile menu, then retry — the harness never falls back to a different profile silently. |
+| `couldn't open a window in "…" automatically` | The profile window couldn't be opened for you. Open that profile from the browser's profile menu, then retry. The harness never falls back to a different profile silently. |
 
 ---
 
@@ -633,17 +716,28 @@ either, turn background mode off for that task.
 
 This extension drives your real browser. The agent can read any page you're signed into, submit
 forms, and act inside authenticated sessions. `browser_run_script` is full code execution in the pi
-process with unrestricted `require` — **review any script before running it.** Scripts are
+process with unrestricted `require`: **review any script before running it.** Scripts are
 path-restricted and timeout-bounded, but that is a blast-radius limit, not a sandbox.
 
 ---
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, conventions, and the PR process.
-`npm run check` runs the typecheck, the boundary scan, the type-aware ESLint pass and the test suite in that order; it is the one command a PR must pass.
-Release history lives in [CHANGELOG.md](CHANGELOG.md).
+`npm run check` runs the typecheck, the boundary scan, the type-aware ESLint pass and the test suite in that order.
+`npm run e2e` drives the real tools against a throwaway Chrome with its own profile, port and daemon socket, so your
+Chrome and daemon are never touched: headless by default, or `-- --windowed` for a real window opened in the
+background. An unchanged rerun skips; `-- --force` runs anyway. [CONTRIBUTING.md](CONTRIBUTING.md) has the code
+conventions, and [CHANGELOG.md](CHANGELOG.md) the history up to the point this project went its own way.
+
+To pick up fixes from the original project, merge rather than rebase (the history here is published), and resolve
+conflicts in a separate worktree so the checkout pi loads stays intact:
+
+```bash
+git fetch upstream
+git worktree add ../pbh-merge main && cd ../pbh-merge
+git merge upstream/main
+```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The original project's copyright notice is kept there.

@@ -1,7 +1,7 @@
 {
   "name": "pi-browser-harness",
   "version": "0.19.2",
-  "description": "Browser control extension for pi — navigate, click, type, screenshot, and extract data from real Chrome via CDP",
+  "description": "Let pi agents work in the Chrome you already use: background tabs that never take focus, tab ownership with approval and handoff, one daemon shared by every session, scripts over the same tools, and a pbh command for other agents",
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -12,7 +12,7 @@
     "screenshot",
     "scraping"
   ],
-  "author": "Pi Browser Harness Contributors",
+  "author": "lr00rl",
   "license": "MIT",
   "repository": {
     "type": "git",
