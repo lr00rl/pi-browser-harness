@@ -278,11 +278,32 @@ describe("BrowserClient after its last tab is gone", () => {
 });
 
 describe("BrowserClient.closeOwnedTabs", () => {
-  test("leaves a tab handed to the user open and forgets it", async () => {
-    const { stub, client } = await started({ "Target.closeTarget": ok({ success: true }) });
+  test("leaves a tab handed to the user open and keeps it, with its handoff, in the saved ownership", async () => {
+    const stub = createStubTransport({
+      "Target.setDiscoverTargets": ok({}),
+      "Target.getTargets": ok({ targetInfos: [{ targetId: "t1", type: "page", title: "One", url: "https://one.test/" }] }),
+      "Target.attachToTarget": ok({ sessionId: "s1" }),
+      "Browser.getWindowForTarget": ok({ windowId: 7 }),
+      "Runtime.evaluate": ok({ result: { type: "string", value: PAGE_JSON } }),
+      "Target.closeTarget": ok({ success: true }),
+    });
+    const saved: Array<{ ownedTargetIds: ReadonlyArray<string>; handedOff: Readonly<Record<string, string>> }> = [];
+    const client = createBrowserClient({
+      namespace: "test",
+      transport: stub.transport,
+      remote: { cdpUrl: "ws://127.0.0.1:1/devtools/browser/abc", browserId: "abc" },
+      initialOwnership: { ownedTargetIds: ["t1"], harnessWindowTargetId: "t1" },
+      onOwnershipChange: (snap) => {
+        saved.push(snap);
+      },
+    });
+    assert.ok((await client.start()).success);
     client.ownership().handOff("t1", "sign in");
     await client.closeOwnedTabs();
     assert.equal(stub.calls.filter((c) => c.method === "Target.closeTarget").length, 0);
-    assert.equal(client.owns("t1"), false);
+    assert.ok(client.owns("t1"));
+    // What pi saves at shutdown is what the next session restores: the tab and its handoff are both there.
+    assert.deepEqual(saved.at(-1)?.ownedTargetIds, ["t1"]);
+    assert.deepEqual(saved.at(-1)?.handedOff, { t1: "sign in" });
   });
 });

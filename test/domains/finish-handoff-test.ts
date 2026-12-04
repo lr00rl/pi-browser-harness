@@ -103,6 +103,35 @@ describe("browser_finish", () => {
   });
 });
 
+describe("browser_finish with tabs restored from a saved session", () => {
+  it("drops owned and handed-off tabs that no longer exist instead of reporting them forever", async () => {
+    const fake = await createFakeClient({
+      ownedTargetIds: [T1, T2, T3],
+      canned: {
+        // T2 and T3 were closed while pi was not running.
+        "Target.getTargets": ok({ targetInfos: [{ targetId: T1, type: "page", title: "one", url: "https://one.test/" }] }),
+        "Runtime.evaluate": evaluated(true),
+      },
+    });
+    fake.ownership.handOff(T3, "sign in");
+    const closed: string[] = [];
+    const client: BrowserClient = {
+      ...fake.client,
+      closeTab: (id) => {
+        closed.push(id);
+        fake.ownership.remove(id);
+        return Promise.resolve(ok(undefined));
+      },
+    };
+    const r = await finishTool.invoke(client, {}, ctx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.deepEqual(closed, [T1], "only the live tab is closed");
+    assert.doesNotMatch(r.data.text, /Could not close|still in this session/);
+    assert.deepEqual(fake.ownership.list(), []);
+    assert.deepEqual(fake.ownership.persistedHandoffs(), {});
+  });
+});
+
 describe("browser_close_tab on a handed-off tab", () => {
   it("refuses, naming the handoff, and closes nothing", async () => {
     const { closeTabTool } = await import("../../src/domains/tabs");

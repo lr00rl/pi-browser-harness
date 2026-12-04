@@ -440,11 +440,9 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
   const closeOwnedTabs = async (): Promise<void> => {
     for (const id of ownership.list()) {
       if (ownership.isBorrowed(id)) continue;
-      // A tab handed to the user is theirs to finish: leave it open and stop tracking it.
-      if (ownership.handoffReason(id) !== undefined) {
-        ownership.remove(id);
-        continue;
-      }
+      // A tab handed to the user is theirs to finish: leave it open, and keep it (with its handoff) in the saved
+      // ownership, so the session can take it back after a reload or /resume.
+      if (ownership.handoffReason(id) !== undefined) continue;
       const closed = await session.callBrowser("Target.closeTarget", { targetId: id });
       // A remote error means the browser answered (typically "no target with given id"): the tab is gone either way. A transport failure means nothing was closed, so keep the record for the next attempt.
       if (closed.success || closed.error.kind === "remote_error") ownership.remove(id);

@@ -3,6 +3,7 @@ import { type Result, err, ok } from "../util/result";
 import { defineBrowserTool, type ToolErr, type ToolOk } from "../util/tool";
 import type { BrowserClient } from "../client";
 import { safeJs } from "../util/js-template";
+import { reconcileOwnership } from "../cdp/ownership";
 import { GROUP_COLOR, HANDOFF_COLOR, taskGroupTitle, updateSessionGroup } from "../cdp/tab-group";
 import { cdpCallBrowser, evalJs, fromClient } from "./cdp-call";
 import { resolveControlledTargetId, resolveOwnedTargetId } from "./tab-resolve";
@@ -327,10 +328,17 @@ export const finishTool = defineBrowserTool({
     for (const [id, as] of keep) {
       if (as === "handoff" && ownership.handoffReason(id) === undefined) ownership.handOff(id, "continue from this page");
     }
-    // A handed-off tab wins over any keep entry: the user is still working in it.
-    const handedOff = new Set(ownership.handoffList());
     const listed = await cdpCallBrowser(client, "Target.getTargets");
     const infos = listed.success ? listed.data.targetInfos : [];
+    // Finish only connects, so the attach-time cleanup has not run: tabs restored from a saved session that the user
+    // or Chrome closed since are dropped here, or they would sit in "could not close" or "waiting" forever.
+    if (listed.success) {
+      const live = new Set(infos.map((t) => t.targetId));
+      reconcileOwnership(ownership, live);
+      for (const id of ownership.borrowedList()) if (!live.has(id)) ownership.remove(id);
+    }
+    // A handed-off tab wins over any keep entry: the user is still working in it.
+    const handedOff = new Set(ownership.handoffList());
     const closed: string[] = [];
     const notClosed: string[] = [];
     for (const id of ownership.list()) {
@@ -360,7 +368,7 @@ export const finishTool = defineBrowserTool({
       ownership.setHarnessWindow(undefined);
       ownership.setHarnessWindowId(undefined);
     }
-    if (handedOff.size === 0) await updateSessionGroup(client, { color: GROUP_COLOR });
+    await updateSessionGroup(client, { color: handedOff.size === 0 ? GROUP_COLOR : HANDOFF_COLOR });
     const lines = [`Finished: closed ${closed.length} tab${closed.length === 1 ? "" : "s"}.`];
     if (leftOpen.length > 0) lines.push("Left open for the user (no longer controlled by this session):", ...leftOpen);
     if (waiting.length > 0) {
