@@ -117,3 +117,51 @@ describe("per-call tab targeting", () => {
     assert.doesNotMatch(schemas.get("browser_list_tabs") ?? "", /"tab"/);
   });
 });
+
+describe("action receipts", () => {
+  const OPENED = "dddddddd55555555";
+  // A page-changing tool whose action opens a tab (adopted as owned, as the session does for a popup).
+  const popupTool = defineBrowserTool({
+    name: "test_popup_action",
+    label: "popup",
+    description: "popup",
+    promptSnippet: "popup",
+    promptGuidelines: [],
+    parameters: Type.Object({}),
+    concurrency: "serialized",
+    page: "write",
+    ensureAlive: false,
+    handler(_args, { client }) {
+      client.ownership().add(OPENED);
+      return Promise.resolve(ok({ text: "did it" }));
+    },
+  });
+
+  it("names a tab the action opened", async () => {
+    const fake = await createFakeClient({
+      canned: { "Target.getTargetInfo": ok({ targetInfo: { targetId: OPENED, type: "page", title: "pop", url: "https://pop.test/" } }) },
+    });
+    const r = await popupTool.invoke(fake.client, {}, invokeCtx);
+    assert.ok(r.success);
+    assert.match(r.data.text, /Opened tab dddddddd https:\/\/pop\.test\//);
+  });
+
+  it("reports a JavaScript dialog left open on the page", async () => {
+    const fake = await createFakeClient({
+      canned: { "Target.getTargetInfo": ok({ targetInfo: { targetId: OPENED, type: "page", title: "", url: "about:blank" } }) },
+    });
+    fake.emit({ method: "Page.javascriptDialogOpening", sessionId: "s1", params: { type: "confirm", message: "Leave?", url: "https://one.test/", hasBrowserHandler: false } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const r = await popupTool.invoke(fake.client, {}, invokeCtx);
+    assert.ok(r.success);
+    assert.match(r.data.text, /JavaScript confirm dialog is open on this tab: "Leave\?"/);
+    assert.notEqual(fake.client.takeDialog(), null, "the receipt only peeks; the dialog is still pending");
+  });
+
+  it("adds nothing to read-only tools", async () => {
+    const fake = await twoTabs();
+    const r = await probeTool.invoke(fake.client, {}, invokeCtx);
+    assert.ok(r.success);
+    assert.doesNotMatch(r.data.text, /Opened tab|dialog/);
+  });
+});

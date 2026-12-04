@@ -208,6 +208,26 @@ const withoutTab = (args: unknown): unknown => {
   return rest;
 };
 
+// What a page-changing action set off that its own result does not say: tabs it opened (a popup or target=_blank
+// link, adopted as owned because an owned tab opened them) and a JavaScript dialog left open on the page. It reports
+// only what is visible right after the action; it does not claim the application did what was intended.
+const actionReceipt = async (client: BrowserClient, ownedBefore: ReadonlySet<string>, text: string): Promise<string> => {
+  // Target events that arrived during the action are handled on the next turns of the event loop.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const lines: string[] = [];
+  for (const id of client.ownership().list()) {
+    if (ownedBefore.has(id)) continue;
+    const info = await client.session().callBrowser("Target.getTargetInfo", { targetId: id }, { timeoutMs: 2_000 });
+    const url = info.success ? ` ${info.data.targetInfo.url}` : "";
+    lines.push(`Opened tab ${id.slice(0, 8)}${url} (owned; pass tab:"${id.slice(0, 8)}" to act on it, or browser_switch_tab).`);
+  }
+  const dialog = client.session().peekDialog();
+  if (dialog !== null && !text.includes("dialog")) {
+    lines.push(`A JavaScript ${dialog.type} dialog is open on this tab: ${JSON.stringify(dialog.message)}. Handle it with browser_handle_dialog first.`);
+  }
+  return lines.length === 0 ? "" : `\n\n${lines.join("\n")}`;
+};
+
 const runHandler = async <S extends TSchema, D extends TSchema>(
   def: BrowserToolDefinition<S, D>,
   client: BrowserClient,
@@ -264,13 +284,16 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
       }
     }
     const finish = await callObserver?.({ name: def.name, concurrency: def.concurrency, args: withoutTab(args), client }).catch(() => undefined);
+    const ownedBefore = def.page === "write" ? new Set(client.ownership().list()) : undefined;
     try {
-      const result = await def.handler(args, {
+      const handled = await def.handler(args, {
         client,
         signal,
         onUpdate: (u) => onUpdate?.(okResult(u)),
         extensionCtx,
       });
+      const receipt = handled.success && ownedBefore !== undefined ? await actionReceipt(client, ownedBefore, handled.data.text) : "";
+      const result = receipt === "" || !handled.success ? handled : ok({ ...handled.data, text: `${handled.data.text}${receipt}` });
       const note = await finish?.(result.success ? { ok: true } : { ok: false, error: result.error.message }).catch(() => undefined);
       return result.success && note !== undefined ? ok({ ...result.data, text: `${result.data.text}\n\n${note}` }) : result;
     } catch (e) {
