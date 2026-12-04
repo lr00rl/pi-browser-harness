@@ -25,8 +25,13 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "bin": {
+    "pbh": "bin/pbh"
+  },
   "files": [
     "src/",
+    "bin/",
+    "agent-skill/",
     "skills/",
     "assets/",
     "tsconfig.json",

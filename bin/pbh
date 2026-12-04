@@ -1,0 +1,11 @@
+#!/bin/sh
+# pbh: drive the user's Chrome through the pi browser harness daemon from any shell. See `pbh guide`.
+# Runs this checkout's src/cli/main.ts under its own tsx, wherever pbh is linked from.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+# --conditions=import lets the tools' renderer imports resolve outside pi, as in the test runner.
+exec node --conditions=import --import "file://$root/node_modules/tsx/dist/loader.mjs" "$root/src/cli/main.ts" "$@"
