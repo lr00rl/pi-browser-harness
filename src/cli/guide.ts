@@ -37,7 +37,9 @@ browser: tabs(), newTab(url?), page(id), finish(keep?), call(toolName, args).
 - Confirm with the user before sending, posting, submitting, buying, deleting, changing access, or typing personal
   data into a site, unless the request asked for exactly that.
 - For a login without given credentials, a CAPTCHA or 2FA: call browser.call("browser_handoff", { reason }) and stop;
-  tell the user what to do. After they confirm, browser.call("browser_takeover") and re-snapshot.
+  tell the user what to do. The handed-off tab stays in this session (finish() leaves it alone); after they confirm,
+  in a later run, browser.call("browser_takeover", { tab: id }) and re-snapshot.
+- Run one pbh command per session at a time; parallel work needs its own --session <name>.
 - pbh cannot ask the user to approve borrowing one of their own tabs; work in tabs it opens.
 - Never start or kill Chrome. If pbh reports remote debugging is off, ask the user to enable
   chrome://inspect/#remote-debugging.

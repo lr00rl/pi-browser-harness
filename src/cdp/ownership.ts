@@ -10,11 +10,14 @@ export type OwnershipRegistry = {
   isBorrowed(targetId: string): boolean;
   borrowedList(): ReadonlyArray<string>;
   // A tab handed to the user (a login, a CAPTCHA, a decision): tools that change the page refuse it until it is taken
-  // back, and session shutdown leaves it open. It stays owned or borrowed meanwhile. Not persisted.
+  // back, and neither browser_finish nor session shutdown closes or releases it. It stays owned or borrowed meanwhile,
+  // so a later reply can take it back. Persisted for owned tabs (borrowed tabs are not persisted at all).
   handOff(targetId: string, reason: string): void;
   takeBack(targetId: string): void;
   handoffReason(targetId: string): string | undefined;
   handoffList(): ReadonlyArray<string>;
+  // The handoffs a session saves: owned tabs only, id to reason.
+  persistedHandoffs(): Readonly<Record<string, string>>;
   setHarnessWindow(targetId: string | undefined): void;
   harnessWindow(): string | undefined;
   setHarnessWindowId(windowId: number | undefined): void;
@@ -23,16 +26,21 @@ export type OwnershipRegistry = {
   onChange(cb: () => void): () => void;
 };
 
+// What a session saves between runs (a pi session entry, a pbh session file) and restores from.
+export type OwnershipSnapshot = {
+  readonly ownedTargetIds?: ReadonlyArray<string>;
+  // Owned tabs handed to the user, id to reason.
+  readonly handedOff?: Readonly<Record<string, string>>;
+  readonly harnessWindowTargetId?: string;
+  readonly harnessWindowId?: number;
+};
+
 export const createOwnershipRegistry = (
-  initial?: {
-    readonly ownedTargetIds?: ReadonlyArray<string>;
-    readonly harnessWindowTargetId?: string;
-    readonly harnessWindowId?: number;
-  },
+  initial?: OwnershipSnapshot,
 ): OwnershipRegistry => {
   const owned = new Set<string>(initial?.ownedTargetIds ?? []);
   const borrowed = new Set<string>();
-  const handedOff = new Map<string, string>();
+  const handedOff = new Map<string, string>(Object.entries(initial?.handedOff ?? {}).filter(([id]) => owned.has(id)));
   let harnessWindow: string | undefined = initial?.harnessWindowTargetId;
   let harnessWindowId: number | undefined = initial?.harnessWindowId;
   const listeners = new Set<() => void>();
@@ -89,16 +97,21 @@ export const createOwnershipRegistry = (
     },
     handOff(targetId, reason) {
       if (!owned.has(targetId) && !borrowed.has(targetId)) return;
+      if (handedOff.get(targetId) === reason) return;
       handedOff.set(targetId, reason);
+      notify();
     },
     takeBack(targetId) {
-      handedOff.delete(targetId);
+      if (handedOff.delete(targetId)) notify();
     },
     handoffReason(targetId) {
       return handedOff.get(targetId);
     },
     handoffList() {
       return [...handedOff.keys()];
+    },
+    persistedHandoffs() {
+      return Object.fromEntries([...handedOff].filter(([id]) => owned.has(id)));
     },
     setHarnessWindow(targetId) {
       if (harnessWindow === targetId) return;

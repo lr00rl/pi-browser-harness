@@ -86,3 +86,32 @@ describe("reconcileOwnership", () => {
     assert.equal(notified, 0);
   });
 });
+
+describe("OwnershipRegistry handoffs", () => {
+  test("restores handoffs for owned tabs only, and persists only owned ones", () => {
+    const reg = createOwnershipRegistry({ ownedTargetIds: ["t1"], handedOff: { t1: "sign in", gone: "stale" } });
+    assert.equal(reg.handoffReason("t1"), "sign in");
+    assert.equal(reg.handoffReason("gone"), undefined, "a handoff for a tab no longer owned is dropped");
+    reg.borrow("u1");
+    reg.handOff("u1", "approve");
+    assert.deepEqual(reg.persistedHandoffs(), { t1: "sign in" }, "borrowed tabs are never persisted");
+  });
+
+  test("handing off and taking back notify subscribers, so the session saves them", () => {
+    const reg = createOwnershipRegistry({ ownedTargetIds: ["t1"] });
+    let notified = 0;
+    reg.onChange(() => { notified++; });
+    reg.handOff("t1", "sign in");
+    reg.handOff("t1", "sign in");
+    assert.equal(notified, 1, "the same handoff twice is one change");
+    reg.takeBack("t1");
+    reg.takeBack("t1");
+    assert.equal(notified, 2);
+  });
+
+  test("removing a tab forgets its handoff", () => {
+    const reg = createOwnershipRegistry({ ownedTargetIds: ["t1"], handedOff: { t1: "sign in" } });
+    reg.remove("t1");
+    assert.deepEqual(reg.persistedHandoffs(), {});
+  });
+});

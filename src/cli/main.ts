@@ -48,6 +48,19 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     return 0;
   }
   if (opts.command !== "run" && opts.command !== "status" && opts.command !== "finish") return fail(USAGE);
+  // The script is read before anything connects, so a missing file or an empty terminal touches no browser. A terminal
+  // on stdin would wait for EOF forever, and Ctrl-C could not stop the read.
+  let source: string | undefined;
+  if (opts.command === "run") {
+    const fromStdin = opts.file === undefined || opts.file === "-";
+    if (fromStdin && process.stdin.isTTY) return fail("pbh run: give a script file, or pipe one in (pbh run - < task.mjs).");
+    try {
+      source = fromStdin ? await readStdin() : readFileSync(opts.file, "utf8");
+    } catch (e) {
+      return fail(`pbh run: cannot read the script: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (source.trim() === "") return fail("pbh run: the script is empty.");
+  }
 
   // PBH_SOCKET points pbh at another daemon (the live end-to-end check); a missing daemon is then an error, since
   // only the default one is pbh's to start.
@@ -63,20 +76,24 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     transport: createDaemonTransport(namespace, socketPath),
     profilePin: await readPin(),
     tabGroupTitle: `pbh · ${namespace.slice(4, 26)}`,
-    ...(saved.ownedTargetIds !== undefined || saved.harnessWindowTargetId !== undefined ? { initialOwnership: saved } : {}),
+    initialOwnership: saved,
     onOwnershipChange: (snap) => {
       writeSessionOwnership(namespace, {
         ownedTargetIds: snap.ownedTargetIds,
+        ...(Object.keys(snap.handedOff).length > 0 ? { handedOff: snap.handedOff } : {}),
         ...(snap.harnessWindowTargetId !== undefined ? { harnessWindowTargetId: snap.harnessWindowTargetId } : {}),
         ...(snap.harnessWindowId !== undefined ? { harnessWindowId: snap.harnessWindowId } : {}),
       });
     },
   });
 
-  const started = await client.start();
+  // status and finish only list or close tabs; attaching would open a blank tab in the user's Chrome when none is left.
+  const started = await client.start(opts.command === "run" ? {} : { attach: false });
   if (!started.success) return fail(`Cannot connect to the browser: ${started.error.message}`);
+  // The first Ctrl-C aborts the script and lets pbh disconnect cleanly; a second one exits at once.
   const ac = new AbortController();
-  process.once("SIGINT", () => {
+  process.on("SIGINT", () => {
+    if (ac.signal.aborted) process.exit(130);
     ac.abort();
   });
   const ctx = { signal: ac.signal, extensionCtx: headlessHost(process.cwd(), namespace) };
@@ -93,11 +110,10 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
       process.stdout.write(`${finished.data.text}\n`);
       return 0;
     }
-    // browser_run_script runs files only from tmpdir, cwd or BH_SCRIPT_DIR; a piped script goes to a private temp file.
-    const source = opts.file !== undefined && opts.file !== "-" ? readFileSync(opts.file, "utf8") : await readStdin();
+    // browser_run_script runs files only from tmpdir, cwd or BH_SCRIPT_DIR; the script goes to a private temp file.
     const dir = mkdtempSync(join(tmpdir(), "pbh-"));
     const path = join(dir, "script.mjs");
-    writeFileSync(path, source);
+    writeFileSync(path, source ?? "");
     try {
       const ran = await lookupBrowserTool("browser_run_script")?.invoke(client, { path, timeoutMs: opts.timeoutSeconds * 1000 }, ctx);
       if (!ran?.success) return fail(ran?.error.message ?? "browser_run_script is missing");
@@ -111,11 +127,12 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
   }
 };
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (e: unknown) => {
-    process.exitCode = fail(e instanceof Error ? e.message : String(e));
-  },
-);
+// An aborted or timed-out script may still hold timers or sockets (it cannot be killed from inside this process), so
+// pbh exits explicitly instead of waiting for the event loop to drain, once stdout has flushed (pipes are async here).
+const exit = (code: number): void => {
+  process.stdout.write("", () => process.exit(code));
+};
+
+main(process.argv.slice(2)).then(exit, (e: unknown) => {
+  exit(fail(e instanceof Error ? e.message : String(e)));
+});

@@ -67,14 +67,51 @@ describe("browser_finish", () => {
     assert.deepEqual(closed, []);
   });
 
-  it("leaves a handed-off tab open even when it is not listed", async () => {
+  it("leaves a handed-off tab open and in the session even when it is not listed", async () => {
     const { client, closed, fake } = await setup();
     fake.ownership.handOff(T3, "sign in");
     const r = await finishTool.invoke(client, {}, ctx);
     assert.ok(r.success);
     assert.deepEqual(closed.sort(), [T1, T2].sort());
-    assert.match(r.data.text, /waiting for the user: sign in/);
-    assert.equal(fake.ownership.handoffReason(T3), undefined, "released tabs are forgotten entirely");
+    assert.match(r.data.text, /still in this session/);
+    assert.match(r.data.text, /three\.test.*sign in/);
+    assert.ok(fake.ownership.has(T3), "the tab is still owned, so a later reply can take it back");
+    assert.equal(fake.ownership.handoffReason(T3), "sign in");
+  });
+
+  it("hands a tab kept as 'handoff' to the user instead of releasing it", async () => {
+    const { client, closed, fake } = await setup();
+    const r = await finishTool.invoke(client, { keep: [{ tab: "cccccccc", as: "handoff" }] }, ctx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.deepEqual(closed.sort(), [T1, T2].sort());
+    assert.ok(fake.ownership.has(T3));
+    assert.equal(fake.ownership.handoffReason(T3), "continue from this page");
+  });
+
+  it("supports the login flow across replies: handoff, finish, then takeover and a click", async () => {
+    const { client, fake } = await setup();
+    const handed = await handoffTool.invoke(client, { reason: "sign in to GitHub", tab: "cccccccc" }, ctx);
+    assert.ok(handed.success, handed.success ? "" : handed.error.message);
+    const finished = await finishTool.invoke(client, {}, ctx);
+    assert.ok(finished.success, finished.success ? "" : finished.error.message);
+
+    // The next reply: the user said they are done.
+    const back = await takeoverTool.invoke(client, { tab: "cccccccc" }, ctx);
+    assert.ok(back.success, back.success ? "" : back.error.message);
+    assert.equal(fake.ownership.handoffReason(T3), undefined);
+    assert.ok(fake.ownership.has(T3));
+  });
+});
+
+describe("browser_close_tab on a handed-off tab", () => {
+  it("refuses, naming the handoff, and closes nothing", async () => {
+    const { closeTabTool } = await import("../../src/domains/tabs");
+    const { client, closed, fake } = await setup();
+    fake.ownership.handOff(T2, "solve the CAPTCHA");
+    const r = await closeTabTool.invoke(client, { targetId: T2 }, ctx);
+    assert.ok(!r.success);
+    assert.match(r.error.message, /handed to the user \(solve the CAPTCHA\)/);
+    assert.deepEqual(closed, []);
   });
 });
 
@@ -123,6 +160,9 @@ describe("task-named tab groups", () => {
     assert.equal(taskGroupTitle("compare laptop prices", "pi · myrepo · 9f3a"), "pi · compare laptop prices · 9f3a");
     assert.equal(taskGroupTitle("  a   very long task name that goes on and on ", "pi · x · 1234"), "pi · a very long task name t… · 1234");
     assert.equal(taskGroupTitle("lookup", undefined), "pi · lookup");
+    assert.equal(taskGroupTitle("lookup", "pbh · docs-site-a1b2c3"), "pbh · lookup · docs-site-a1b2c3");
+    // Renaming twice keeps the host and the id.
+    assert.equal(taskGroupTitle("second", taskGroupTitle("first", "pbh · s1")), "pbh · second · s1");
   });
 
   it("names the group before the first grouped tab opens", async () => {

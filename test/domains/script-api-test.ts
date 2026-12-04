@@ -72,6 +72,27 @@ describe("script page and browser handles", () => {
     assert.deepEqual(JSON.parse(r.data.text), { doubled: 4 });
   });
 
+  it("page.evaluate sends a callable expression for arrows, functions and method shorthand", async () => {
+    const { Script } = await import("node:vm");
+    const fake = await twoTabs();
+    const r = await run(
+      fake.client,
+      "shapes.js",
+      "await page.evaluate((n) => n * 2, 2);" +
+        "await page.evaluate(function named(n) { return n; }, 1);" +
+        "await page.evaluate(async (n) => n, 1);" +
+        "await page.evaluate({ double(n) { return n * 2; } }.double, 2);" +
+        "await page.evaluate({ async later(n) { return n; } }.later, 3);" +
+        "return 'done';",
+    );
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    const sent = fake.evaluated.slice(-5);
+    assert.equal(sent.length, 5);
+    // Compiling (not running) each expression proves it is valid JavaScript the page can call.
+    for (const expression of sent) assert.doesNotThrow(() => new Script(expression), expression);
+    assert.match(sent[3] ?? "", /Object\.values\(\{ double\(n\)/);
+  });
+
   it("keeps the handoff gate: a script cannot change a tab handed to the user", async () => {
     const fake = await twoTabs();
     fake.ownership.handOff("t1", "sign in");

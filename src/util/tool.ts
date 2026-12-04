@@ -104,7 +104,9 @@ export type BrowserToolDefinition<S extends TSchema, D extends TSchema = Untyped
   readonly renderCall?: (args: Static<S>, theme: Theme) => Component;
   readonly renderResult?: (result: AgentToolResult<DetailsOf<D>>, expanded: boolean, theme: Theme) => Component;
   readonly concurrency: ToolConcurrency;
-  readonly ensureAlive?: boolean;
+  // false: no connection check. "connection": an open connection, without attaching to or opening a tab (a tool that
+  // only closes or lists tabs would otherwise open a blank one when none is left). Default: a live current tab.
+  readonly ensureAlive?: boolean | "connection";
   // Set when the tool needs the tab on screen. In background mode a hidden tab is brought forward before the
   // handler runs; otherwise it has no effect. See ./foreground.ts.
   readonly foreground?: ToolForeground;
@@ -265,7 +267,7 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     if (client.transport().state() !== "open" && !(await daemonSocketMayExist())) {
       return notConnected("Browser harness not initialized. Run /browser-setup first");
     }
-    const alive = await client.ensureAlive();
+    const alive = def.ensureAlive === "connection" ? await client.ensureConnected() : await client.ensureAlive();
     if (!alive.success) return notConnected(alive.error.message);
   }
   // The named tab is resolved before the lane is entered, so a refused id costs no wait.
@@ -302,7 +304,8 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
       }
     }
     const finish = await callObserver?.({ name: def.name, concurrency: def.concurrency, args: withoutTab(args), client }).catch(() => undefined);
-    const ownedBefore = def.page === "write" ? new Set(client.ownership().list()) : undefined;
+    // Only a serialized tool has the registry to itself; a parallel one would report tabs another call opened.
+    const ownedBefore = def.page === "write" && def.concurrency !== "parallel" ? new Set(client.ownership().list()) : undefined;
     try {
       const handled = await def.handler(args, {
         client,
@@ -323,6 +326,12 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
   };
   try {
     if (target === undefined) return await run();
+    // The lane wait can outlast the tab's control: a browser_finish queued ahead may have closed or released it, and
+    // attaching anyway would act on a page that is now the user's.
+    if (release !== undefined) {
+      const still = resolveControlledTargetId(client, target);
+      if (!still.success) return still;
+    }
     const scoped = await client.withTab(target, run);
     if (!scoped.success) {
       return err({

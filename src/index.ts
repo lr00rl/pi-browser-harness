@@ -10,6 +10,7 @@ import { ALL_TOOLS, type RegistryError, createToolRegistry } from "./registry";
 import { cleanupTempDirs } from "./util/truncate";
 import { restoreDownloadBehavior } from "./domains/files";
 import { createDaemonTransport } from "./daemon/transport";
+import type { OwnershipSnapshot } from "./cdp/ownership";
 import type { CdpTransport } from "./cdp/types";
 import { setDebugClicks } from "./util/debug";
 import { neverActivate, setNeverActivate } from "./util/activation";
@@ -189,10 +190,12 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     if (!client) {
       const transport = createTransport(restored.namespace);
 
-      const initialOwnership: { ownedTargetIds?: ReadonlyArray<string>; harnessWindowTargetId?: string; harnessWindowId?: number } = {};
-      if (restored.ownedTargetIds !== undefined) initialOwnership.ownedTargetIds = restored.ownedTargetIds;
-      if (restored.harnessWindowTargetId !== undefined) initialOwnership.harnessWindowTargetId = restored.harnessWindowTargetId;
-      if (restored.harnessWindowId !== undefined) initialOwnership.harnessWindowId = restored.harnessWindowId;
+      const initialOwnership: OwnershipSnapshot = {
+        ...(restored.ownedTargetIds !== undefined ? { ownedTargetIds: restored.ownedTargetIds } : {}),
+        ...(restored.handedOff !== undefined ? { handedOff: restored.handedOff } : {}),
+        ...(restored.harnessWindowTargetId !== undefined ? { harnessWindowTargetId: restored.harnessWindowTargetId } : {}),
+        ...(restored.harnessWindowId !== undefined ? { harnessWindowId: restored.harnessWindowId } : {}),
+      };
 
       client = createClient({
         namespace: restored.namespace,
@@ -204,6 +207,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
           state = {
             ...(state ?? restored),
             ownedTargetIds: snap.ownedTargetIds,
+            handedOff: snap.handedOff,
             ...(snap.harnessWindowTargetId !== undefined
               ? { harnessWindowTargetId: snap.harnessWindowTargetId }
               : {}),

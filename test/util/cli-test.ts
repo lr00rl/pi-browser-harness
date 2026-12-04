@@ -40,3 +40,24 @@ describe("pbh guide", () => {
     assert.equal(text.at(-1), "[pbh] end of guide v1.2.3");
   });
 });
+
+describe("pbh session file", () => {
+  it("round-trips owned tabs and their handoffs, so a later run can take a handed-off tab back", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { readSessionOwnership, writeSessionOwnership } = await import("../../src/cli/session");
+    const dir = mkdtempSync(join(tmpdir(), "pbh-session-"));
+    const before = process.env["PI_CODING_AGENT_DIR"];
+    process.env["PI_CODING_AGENT_DIR"] = dir;
+    try {
+      writeSessionOwnership("pbh-test", { ownedTargetIds: ["t1", "t2"], handedOff: { t2: "sign in" }, harnessWindowId: 7 });
+      assert.deepEqual(readSessionOwnership("pbh-test"), { ownedTargetIds: ["t1", "t2"], handedOff: { t2: "sign in" }, harnessWindowId: 7 });
+      assert.deepEqual(readSessionOwnership("pbh-missing"), {});
+    } finally {
+      if (before === undefined) delete process.env["PI_CODING_AGENT_DIR"];
+      else process.env["PI_CODING_AGENT_DIR"] = before;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

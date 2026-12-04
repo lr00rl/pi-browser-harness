@@ -36,7 +36,10 @@ export const navigateTool = defineBrowserTool({
     const tabs = fromClient(await client.listTabs(false), "Target.getTargets");
     if (!tabs.success) return tabs;
     let outcome: NavOutcome;
-    if (tabs.data.length === 0) {
+    // A call scoped to a named tab navigates that tab even when it is blank: opening another would switch the shared
+    // current tab while this call's commands still go to the named one.
+    const named = "tab" in args && typeof args.tab === "string";
+    if (tabs.data.length === 0 && !named) {
       const created = fromClient(await client.newTab(args.url), "Target.createTarget");
       if (!created.success) return created;
       outcome = { kind: "new_tab_created", targetId: created.data, reason: "no_tabs" };

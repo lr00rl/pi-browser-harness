@@ -178,8 +178,10 @@ export const switchTabTool = defineBrowserTool({
     if (!r.success) return r;
     if (borrowed) client.ownership().borrow(resolved);
     const note = resolved === args.targetId ? "" : ` (resolved from prefix "${args.targetId}")`;
+    const reason = client.ownership().handoffReason(resolved);
+    const handed = reason === undefined ? "" : `\nThis tab is handed to the user (${reason}): reading works, page actions are refused until browser_takeover.`;
     return ok({
-      text: `Switched to ${resolved}${note}${borrowed ? " (borrowed; not owned)" : ""}`,
+      text: `Switched to ${resolved}${note}${borrowed ? " (borrowed; not owned)" : ""}${handed}`,
       details: { targetId: resolved },
     });
   },
@@ -236,6 +238,14 @@ export const closeTabTool = defineBrowserTool({
     const target = resolveOwnedTargetId(client, args.targetId);
     if (!target.success) return target;
     const resolved = target.data;
+    const reason = client.ownership().handoffReason(resolved);
+    if (reason !== undefined) {
+      return err({
+        kind: "invalid_state",
+        message: `Tab ${resolved} is handed to the user (${reason}). Wait until the user says they are done, then browser_takeover before closing it.`,
+        details: { targetId: resolved },
+      });
+    }
     const r = fromClient(await client.closeTab(resolved), "Target.closeTarget");
     if (!r.success) return r;
     return ok({ text: `Closed tab ${resolved}`, details: { targetId: resolved } });
@@ -281,7 +291,7 @@ const KeepEntry = Type.Object({
   tab: Type.String({ description: "An owned tab's id or unique 8+ hex prefix, or a borrowed tab's exact id." }),
   as: Type.Union([Type.Literal("deliverable"), Type.Literal("handoff")], {
     description:
-      "'deliverable': the page is itself the result (a created document, a filled cart, a submitted form, a page the user asked to see). 'handoff': the task is unfinished and the user or a later reply continues from this page.",
+      "'deliverable': the page is itself the result (a created document, a filled cart, a submitted form, a page the user asked to see); it leaves this session and is never closed by it. 'handoff': the task is unfinished and the user continues from this page; it is handed to the user like browser_handoff and stays in this session, so a later reply takes it back with browser_takeover.",
   }),
 });
 
@@ -295,15 +305,16 @@ export const finishTool = defineBrowserTool({
   name: "browser_finish",
   label: "Browser Finish",
   description:
-    "End this reply's browser work: close every tab this session opened except those listed in `keep`, and release borrowed tabs. Kept, borrowed and handed-off tabs stay open and are no longer controlled by this session.",
+    "End this reply's browser work: close every tab this session opened except those listed in `keep`, and release borrowed tabs. Deliverables and released borrowed tabs stay open and leave this session. Handed-off tabs stay open and stay in this session, waiting for browser_takeover.",
   promptSnippet: "Close this session's tabs when a task is done, keeping only result pages or pages the user continues from",
   promptGuidelines: [
     "Call browser_finish once, as the last browser call of every reply that used the browser, after the result is confirmed. Do not call browser tools after it in the same reply.",
     "Keep nothing by default. Search results, sources, intermediate, error and login pages are closed once you have what you need, even if they helped answer.",
-    "A tab handed to the user with browser_handoff is always left open, kept or not.",
+    "A tab handed to the user with browser_handoff is always left open and stays in this session, kept or not; take it back with browser_takeover once the user says they are done.",
   ],
   parameters: FinishArgs,
   concurrency: "serialized",
+  ensureAlive: "connection",
   async handler(args, { client }): Promise<Result<ToolOk, ToolErr>> {
     const ownership = client.ownership();
     const keep = new Map<string, "deliverable" | "handoff">();
@@ -313,44 +324,52 @@ export const finishTool = defineBrowserTool({
       if (!resolved.success) return resolved;
       keep.set(resolved.data, entry.as);
     }
-    for (const id of ownership.handoffList()) if (!keep.has(id)) keep.set(id, "handoff");
+    for (const [id, as] of keep) {
+      if (as === "handoff" && ownership.handoffReason(id) === undefined) ownership.handOff(id, "continue from this page");
+    }
+    // A handed-off tab wins over any keep entry: the user is still working in it.
+    const handedOff = new Set(ownership.handoffList());
     const listed = await cdpCallBrowser(client, "Target.getTargets");
     const infos = listed.success ? listed.data.targetInfos : [];
     const closed: string[] = [];
     const notClosed: string[] = [];
     for (const id of ownership.list()) {
-      if (keep.has(id)) continue;
+      if (keep.has(id) || handedOff.has(id)) continue;
       const r = await client.closeTab(id);
       if (r.success) closed.push(id);
       else notClosed.push(`${describeTab(infos, id)}: ${r.error.message}`);
     }
-    const released: string[] = [];
-    const toRelease = [...keep.keys(), ...ownership.borrowedList().filter((id) => !keep.has(id))];
-    for (const id of toRelease) {
-      const role = keep.get(id);
-      const reason = ownership.handoffReason(id);
-      await markTitle(client, id, role === "handoff" ? HANDOFF_MARK : null);
+    const leftOpen: string[] = [];
+    for (const id of [...keep.keys(), ...ownership.borrowedList().filter((b) => !keep.has(b))]) {
+      if (handedOff.has(id)) continue;
+      await markTitle(client, id, null);
       const sid = client.session().sessionFor(id);
       if (sid !== undefined) await client.session().detach(sid);
       ownership.remove(id);
-      const label = role === "deliverable"
-        ? "result"
-        : role === "handoff"
-          ? `waiting for the user${reason !== undefined ? `: ${reason}` : ""}`
-          : "borrowed, released";
-      released.push(`  ${describeTab(infos, id)} (${label})`);
+      leftOpen.push(`  ${describeTab(infos, id)} (${keep.get(id) === "deliverable" ? "result" : "borrowed, released"})`);
+    }
+    const waiting: string[] = [];
+    for (const id of handedOff) {
+      await markTitle(client, id, HANDOFF_MARK);
+      // The user works in the tab now; a later call re-attaches on its own.
+      const sid = client.session().sessionFor(id);
+      if (sid !== undefined) await client.session().detach(sid);
+      waiting.push(`  ${describeTab(infos, id)} (${ownership.handoffReason(id) ?? "waiting for the user"})`);
     }
     if (ownership.list().length === 0) {
       ownership.setHarnessWindow(undefined);
       ownership.setHarnessWindowId(undefined);
     }
-    if (![...keep.values()].includes("handoff")) await updateSessionGroup(client, { color: GROUP_COLOR });
+    if (handedOff.size === 0) await updateSessionGroup(client, { color: GROUP_COLOR });
     const lines = [`Finished: closed ${closed.length} tab${closed.length === 1 ? "" : "s"}.`];
-    if (released.length > 0) lines.push("Left open for the user:", ...released);
+    if (leftOpen.length > 0) lines.push("Left open for the user (no longer controlled by this session):", ...leftOpen);
+    if (waiting.length > 0) {
+      lines.push("Handed to the user, still in this session (take back with browser_takeover once they say they are done):", ...waiting);
+    }
     if (notClosed.length > 0) lines.push("Could not close (still owned; finish again once they load):", ...notClosed.map((l) => `  ${l}`));
     return ok({
       text: lines.join("\n"),
-      details: { closed, kept: [...keep.entries()].map(([id, as]) => ({ id, as })), notClosed: notClosed.length },
+      details: { closed, kept: [...keep.entries()].map(([id, as]) => ({ id, as })), handedOff: [...handedOff], notClosed: notClosed.length },
     });
   },
 });

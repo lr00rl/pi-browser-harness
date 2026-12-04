@@ -5,13 +5,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { agentDir } from "../profile/paths";
+import type { OwnershipSnapshot } from "../cdp/ownership";
 import { isRecord } from "../util/guards";
 
-export type SessionOwnership = {
-  readonly ownedTargetIds?: ReadonlyArray<string>;
-  readonly harnessWindowTargetId?: string;
-  readonly harnessWindowId?: number;
-};
+export type SessionOwnership = OwnershipSnapshot;
 
 // "pbh-<folder>-<hash of the full path>", or "pbh-<name>" for an explicit --session.
 export const sessionNamespace = (cwd: string, name?: string): string => {
@@ -29,8 +26,12 @@ export const readSessionOwnership = (namespace: string): SessionOwnership => {
     const ids = raw["ownedTargetIds"];
     const win = raw["harnessWindowTargetId"];
     const winId = raw["harnessWindowId"];
+    const handed = raw["handedOff"];
     return {
       ...(Array.isArray(ids) ? { ownedTargetIds: ids.filter((v): v is string => typeof v === "string") } : {}),
+      ...(isRecord(handed)
+        ? { handedOff: Object.fromEntries(Object.entries(handed).filter((e): e is [string, string] => typeof e[1] === "string")) }
+        : {}),
       ...(typeof win === "string" ? { harnessWindowTargetId: win } : {}),
       ...(typeof winId === "number" ? { harnessWindowId: winId } : {}),
     };

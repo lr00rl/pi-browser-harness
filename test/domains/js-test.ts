@@ -247,20 +247,22 @@ describe("browser_run_script", () => {
     assert.deepEqual(JSON.parse(r.data.text), { text: "x" });
   });
 
-  test("a content field that is not an array is invalid_state", async () => {
+  test("scraped data with a content field that is not text items is plain data, not a malformed tool result", async () => {
     const fake = await createFakeClient();
-    const r = await runScriptTool.handler({ path: await script("badcontent.js", "return { content: 'x' };") }, handlerContext(fake.client));
-    assert.equal(r.success, false);
-    assert.equal(r.error.kind, "invalid_state");
-    assert.match(r.error.message, /content array/);
-  });
+    const r = await runScriptTool.handler(
+      { path: await script("scraped.js", "return { content: 'article body', title: 'Post' };") },
+      handlerContext(fake.client),
+    );
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.match(r.data.text, /article body/);
+    assert.match(r.data.text, /Post/);
 
-  test("content items of the wrong shape are invalid_state", async () => {
-    const fake = await createFakeClient();
-    const r = await runScriptTool.handler({ path: await script("badcontent.js", "return { content: [{ type: 'image' }] };") }, handlerContext(fake.client));
-    assert.equal(r.success, false);
-    assert.equal(r.error.kind, "invalid_state");
-    assert.match(r.error.message, /type: 'text'/);
+    const items = await runScriptTool.handler(
+      { path: await script("items.js", "return { content: [{ type: 'image' }] };") },
+      handlerContext(fake.client),
+    );
+    assert.ok(items.success, items.success ? "" : items.error.message);
+    assert.match(items.data.text, /image/);
   });
 
   test("details that would not survive JSON are invalid_state", async () => {

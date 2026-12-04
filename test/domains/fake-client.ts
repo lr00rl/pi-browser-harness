@@ -187,6 +187,7 @@ export const createFakeClient = async (opts: FakeClientOptions = {}): Promise<Fa
   const client: BrowserClient = {
     namespace: "fake",
     ensureAlive: () => Promise.resolve(ok(undefined)),
+    ensureConnected: () => Promise.resolve(ok(undefined)),
     status: () => ({ alive: true, sessionId: attached.data.sessionId, namespace: "fake" }),
     start: () => Promise.resolve(ok(undefined)),
     stop: () => Promise.resolve(),

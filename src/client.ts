@@ -10,7 +10,7 @@ import { isBrowserRunning } from "./profile/browser-process";
 import { type CdpError, cdpError } from "./cdp/errors";
 import type { CdpTransport } from "./cdp/types";
 import { type CdpSession, createCdpSession } from "./cdp/session";
-import { type OwnershipRegistry, createOwnershipRegistry, reconcileOwnership } from "./cdp/ownership";
+import { type OwnershipRegistry, type OwnershipSnapshot, createOwnershipRegistry, reconcileOwnership } from "./cdp/ownership";
 import { ensureHarnessWindow, openAgentTab, pinIsLastUsedProfile } from "./cdp/target-factory";
 import { maySelectTab, prepareTabGroups } from "./cdp/tab-group";
 import { seedProfileWindow } from "./profile/bind";
@@ -36,11 +36,7 @@ export type BrowserClientOptions = {
   readonly namespace: string;
   readonly transport: CdpTransport;
   readonly remote?: { readonly cdpUrl: string; readonly browserId: string };
-  readonly initialOwnership?: {
-    readonly ownedTargetIds?: ReadonlyArray<string>;
-    readonly harnessWindowTargetId?: string;
-    readonly harnessWindowId?: number;
-  };
+  readonly initialOwnership?: OwnershipSnapshot;
   readonly profilePin?: ProfilePin | null;
   // Title of this session's tab group in the user's window; unset keeps agent tabs in the harness's own window.
   readonly tabGroupTitle?: string;
@@ -51,6 +47,7 @@ export type BrowserClientOptions = {
   readonly isBrowserRunning?: () => Promise<boolean>;
   readonly onOwnershipChange?: (snapshot: {
     readonly ownedTargetIds: ReadonlyArray<string>;
+    readonly handedOff: Readonly<Record<string, string>>;
     readonly harnessWindowTargetId: string | undefined;
     readonly harnessWindowId: number | undefined;
   }) => void;
@@ -62,7 +59,10 @@ export type BrowserClient = {
   status(): DaemonStatus;
   // `reconnectNow` is for explicit human demand (/browser-setup, /browser-reload-daemon): it asks the
   // daemon to dial Chrome immediately even if it is cooling down after a failed attempt.
-  start(opts?: { readonly reconnectNow?: boolean }): Promise<Result<void, CdpError>>;
+  // `attach: false` connects without attaching to (or opening) any tab: for work that only closes or lists tabs.
+  start(opts?: { readonly reconnectNow?: boolean; readonly attach?: boolean }): Promise<Result<void, CdpError>>;
+  // An open connection, without attaching to a tab or opening one when none is left.
+  ensureConnected(): Promise<Result<void, CdpError>>;
   stop(): Promise<void>;
   detach(): Promise<void>;
   closeOwnedTabs(): Promise<void>;
@@ -129,22 +129,13 @@ const parsePageInfoPayload = (raw: string): Result<PageInfo, CdpError> => {
 
 export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient => {
   const transport = opts.transport;
-  const ownershipInit: { ownedTargetIds?: ReadonlyArray<string>; harnessWindowTargetId?: string; harnessWindowId?: number } = {};
-  if (opts.initialOwnership?.ownedTargetIds !== undefined) {
-    ownershipInit.ownedTargetIds = opts.initialOwnership.ownedTargetIds;
-  }
-  if (opts.initialOwnership?.harnessWindowTargetId !== undefined) {
-    ownershipInit.harnessWindowTargetId = opts.initialOwnership.harnessWindowTargetId;
-  }
-  if (opts.initialOwnership?.harnessWindowId !== undefined) {
-    ownershipInit.harnessWindowId = opts.initialOwnership.harnessWindowId;
-  }
-  const ownership = createOwnershipRegistry(ownershipInit);
+  const ownership = createOwnershipRegistry(opts.initialOwnership);
   if (opts.onOwnershipChange) {
     const cb = opts.onOwnershipChange;
     ownership.onChange(() => {
       cb({
         ownedTargetIds: ownership.list(),
+        handedOff: ownership.persistedHandoffs(),
         harnessWindowTargetId: ownership.harnessWindow(),
         harnessWindowId: ownership.harnessWindowId(),
       });
@@ -197,8 +188,9 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
     return ok(undefined);
   };
 
-  const start = async (opts: { readonly reconnectNow?: boolean } = {}): Promise<Result<void, CdpError>> => {
-    if (transport.state() === "open" && session.current()) return ok(undefined);
+  const start = async (opts: { readonly reconnectNow?: boolean; readonly attach?: boolean } = {}): Promise<Result<void, CdpError>> => {
+    const attach = opts.attach !== false;
+    if (transport.state() === "open" && (!attach || session.current())) return ok(undefined);
     let wsUrl: string;
     if (remote?.cdpUrl) {
       wsUrl = remote.cdpUrl;
@@ -227,6 +219,11 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
       profileContextId = undefined;
     }
     remote = { cdpUrl: wsUrl, browserId: newBrowserId };
+    if (!attach) {
+      lastHealth = Date.now();
+      pageCaches.clear();
+      return ok(undefined);
+    }
     const seeded = await seedIfPinned();
     if (!seeded.success) {
       await transport.close();
@@ -293,6 +290,9 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
         return ok(undefined);
     }
   };
+
+  const ensureConnected = (): Promise<Result<void, CdpError>> =>
+    transport.state() === "open" ? Promise.resolve(ok(undefined)) : start({ attach: false });
 
   // Concurrent callers share one in-flight check, so two tools racing after a disconnect cannot both restart the transport.
   const ensureAlive = (): Promise<Result<void, CdpError>> => {
@@ -467,7 +467,7 @@ export const createBrowserClient = (opts: BrowserClientOptions): BrowserClient =
 
   const api: BrowserClient = {
     namespace: opts.namespace,
-    ensureAlive, status, start, stop, detach, closeOwnedTabs,
+    ensureAlive, ensureConnected, status, start, stop, detach, closeOwnedTabs,
     evaluateJs, pageInfo,
     takeDialog: () => session.takeDialog(),
     listTabs, switchTab, newTab, closeTab,

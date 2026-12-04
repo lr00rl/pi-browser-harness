@@ -278,15 +278,12 @@ const executeScript = async (
     clearTimeout(timeoutTimer);
     if (signal !== undefined) signal.removeEventListener("abort", onAbort);
 
-    // A plain value (a page.snapshot() string, an object of extracted data) becomes the result text; only a
-    // { content } object is read as a tool result.
-    if (!isRecord(result) || !("content" in result)) return ok({ text: scriptValueText(result) });
-    const content = result["content"];
-    if (!Array.isArray(content)) {
-      return err({ kind: "invalid_state", message: "Script return value must have a content array" });
-    }
-    if (!content.every(isContentItem)) {
-      return err({ kind: "invalid_state", message: "Script content array must contain { type: 'text', text: string } items" });
+    // A plain value (a page.snapshot() string, an object of extracted data) becomes the result text; only an object
+    // whose `content` is an array of { type: "text", text } items is read as a tool result, so scraped data that
+    // happens to have a `content` field is still plain data.
+    const content = isRecord(result) ? result["content"] : undefined;
+    if (!isRecord(result) || !Array.isArray(content) || !content.every(isContentItem)) {
+      return ok({ text: scriptValueText(result) });
     }
     const textOut = content.map((c) => c.text).join("\n");
     const details = result["details"];

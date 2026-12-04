@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
-import { type BrowserState, createStatePersister, defaultState } from "../../src/state";
+import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
+import { type BrowserState, createStatePersister, defaultState, restoreState } from "../../src/state";
 import { isRecord } from "../../src/util/guards";
 
 // Pi session JSONL is append-only, so every appendEntry is permanent. Issue #26: identical
@@ -77,5 +77,26 @@ describe("state persister", () => {
     assert.equal(persister.persist(defaultState()), true);
     assert.equal(persister.persist(defaultState()), false);
     assert.equal(entries.length, 1);
+  });
+});
+
+describe("handoff persistence", () => {
+  test("a changed handoff is appended; the same handoffs in another order are not", () => {
+    const { pi, entries } = fakePi();
+    const persister = createStatePersister(pi);
+    persister.persist(owned("a", "b"));
+    persister.persist({ ...owned("a", "b"), handedOff: { a: "sign in" } });
+    persister.persist({ ...owned("b", "a"), handedOff: { a: "sign in" } });
+    persister.persist({ ...owned("a", "b"), handedOff: {} });
+    assert.equal(entries.length, 3);
+  });
+
+  test("restoreState reads handoffs back from the branch", () => {
+    const entry = { type: "custom", customType: "browser-harness-state", data: { namespace: "default", ownedTargetIds: ["a"], handedOff: { a: "sign in", bad: 3 } } };
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- restoreState only reads sessionManager.getBranch
+    const ctx = { sessionManager: { getBranch: () => [entry] } } as unknown as ExtensionContext;
+    const restored = restoreState(ctx);
+    assert.deepEqual(restored.handedOff, { a: "sign in" });
+    assert.deepEqual(restored.ownedTargetIds, ["a"]);
   });
 });

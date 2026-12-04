@@ -7,8 +7,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// `from "./x"`, `from "../y.js"`, `import("./z")`: relative specifiers only; packages are not part of the checkout.
-const RELATIVE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*)["'](\.{1,2}\/[^"']+)["']/g;
+// `from "./x"`, `from "../y.js"`, `import("./z")`, `import "./w"`: relative specifiers only; packages are not part of
+// the checkout.
+const RELATIVE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
 
 const readModule = (base: string): { readonly path: string; readonly source: string } | undefined => {
   const stem = base.replace(/\.(?:js|mjs|ts)$/, "");

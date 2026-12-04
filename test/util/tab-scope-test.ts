@@ -10,7 +10,7 @@ import { createFakeClient, evaluated } from "../domains/fake-client";
 import { fakeCtx } from "../helpers/fake-pi";
 
 // Two owned tabs, t1 (attached first, session s1) and t2 (attached on demand, session s2).
-const twoTabs = () =>
+const twoTabs = (extra: Readonly<Record<string, unknown>> = {}) =>
   createFakeClient({
     ownedTargetIds: ["t1", "aaaaaaaa22222222"],
     canned: {
@@ -23,6 +23,7 @@ const twoTabs = () =>
       }),
       "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s2" }), ok({ sessionId: "s3" })],
       "Runtime.evaluate": evaluated(1),
+      ...extra,
     },
   });
 
@@ -45,6 +46,24 @@ const probeTool = defineBrowserTool({
 });
 
 const invokeCtx = { signal: undefined, extensionCtx: fakeCtx().ctx };
+
+// The same probe in the serialized lane, as a page-changing tool would be.
+const serialProbeTool = defineBrowserTool({
+  name: "test_tab_probe_serial",
+  label: "probe",
+  description: "probe",
+  promptSnippet: "probe",
+  promptGuidelines: [],
+  parameters: Type.Object({}),
+  concurrency: "serialized",
+  page: "write",
+  ensureAlive: false,
+  async handler(_args, { client }) {
+    const sent = await cdpCall(client, "Runtime.evaluate", { expression: "1" });
+    if (!sent.success) return sent;
+    return ok({ text: client.current()?.targetId ?? "none" });
+  },
+});
 
 describe("per-call tab targeting", () => {
   it("runs a page tool against the named tab and leaves the current tab alone", async () => {
@@ -164,4 +183,37 @@ describe("action receipts", () => {
     assert.ok(r.success);
     assert.doesNotMatch(r.data.text, /Opened tab|dialog/);
   });
+
+  it("re-checks control of the named tab after waiting for the serialized lane", async () => {
+    const fake = await twoTabs();
+    const release = await fake.client.mutationMutex().acquire();
+    const pending = serialProbeTool.invoke(fake.client, { tab: "aaaaaaaa" }, invokeCtx);
+    // A browser_finish ahead in the lane releases the tab (kept as a result); it is the user's page now.
+    fake.ownership.remove("aaaaaaaa22222222");
+    release();
+    const r = await pending;
+    assert.ok(!r.success, "the queued call must not act on a tab the session no longer controls");
+    assert.equal(fake.callsTo("Runtime.evaluate").filter((c) => c.sessionId === "s2").length, 0);
+  });
+
+  it("browser_navigate with `tab` navigates that tab in place even when no tab has a real page yet", async () => {
+    const fake = await twoTabs({ "Page.navigate": ok({ frameId: "f1" }) });
+    const opened: string[] = [];
+    const client = {
+      ...fake.client,
+      listTabs: () => Promise.resolve(ok([])),
+      newTab: (url?: string) => {
+        opened.push(url ?? "");
+        return Promise.resolve(ok("t9"));
+      },
+      pageInfo: () => Promise.resolve(ok({ kind: "page" as const, url: "https://x.test/", title: "x", width: 1, height: 1, scrollX: 0, scrollY: 0, pageWidth: 1, pageHeight: 1 })),
+    };
+    const navigate = lookupBrowserTool("browser_navigate");
+    assert.ok(navigate);
+    const r = await navigate.invoke(client, { url: "https://x.test/", tab: "aaaaaaaa" }, invokeCtx);
+    assert.ok(r.success, r.success ? "" : r.error.message);
+    assert.deepEqual(opened, [], "no second tab was opened");
+    assert.equal(fake.callsTo("Page.navigate").at(-1)?.sessionId, "s2", "the named tab navigated");
+  });
 });
+

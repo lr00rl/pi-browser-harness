@@ -43,6 +43,16 @@ describe("codeFingerprint", () => {
     }
   });
 
+  it("follows side-effect imports (import \"./x\")", () => {
+    const a = checkout({ "daemon/main.ts": 'import "./setup";\n', "daemon/setup.ts": "globalThis.x = 1;\n" });
+    const b = checkout({ "daemon/main.ts": 'import "./setup";\n', "daemon/setup.ts": "globalThis.x = 2;\n" });
+    try {
+      assert.notEqual(codeFingerprint(join(b, "daemon/main.ts")), codeFingerprint(join(a, "daemon/main.ts")));
+    } finally {
+      for (const d of [a, b]) rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   it("ignores modules the daemon does not import", () => {
     const a = checkout();
     const b = checkout({ "domains/click.ts": "export const click = 2;\n" });
@@ -95,3 +105,34 @@ describe("Daemon.info", () => {
     assert.match(lines, /Chrome link: open/);
   });
 });
+
+describe("daemon process match for the restart fallback", () => {
+  it("matches node or tsx running a checkout's daemon script, and nothing that merely names the path", async () => {
+    const { isDaemonCommandLine } = await import("../../src/daemon-admin");
+    const script = "/Users/me/src/pi-browser-harness/src/daemon/main.ts";
+    assert.equal(isDaemonCommandLine(`/opt/homebrew/bin/node /x/node_modules/tsx/dist/cli.mjs ${script}`), true);
+    assert.equal(isDaemonCommandLine(`node /x/tsx/dist/cli.mjs /w/pi-browser-harness.wt/src/daemon/main.ts`), true);
+    assert.equal(isDaemonCommandLine(`/usr/local/bin/tsx ${script}`), true);
+    assert.equal(isDaemonCommandLine(`less ${script}`), false);
+    assert.equal(isDaemonCommandLine(`rg main ${script}`), false);
+    assert.equal(isDaemonCommandLine(`node /x/tsx/dist/cli.mjs /other/project/src/daemon/main.ts`), false);
+    assert.equal(isDaemonCommandLine(`node --test ${script}.bak`), false);
+  });
+});
+
+describe("daemon process groups for the restart fallback", () => {
+  it("counts a tsx wrapper and its node child as one daemon, and separate checkouts as two", async () => {
+    const { daemonProcessGroups } = await import("../../src/daemon-admin");
+    const ps = [
+      "12167     1 /usr/bin/node /a/node_modules/tsx/dist/cli.mjs /a/pi-browser-harness/src/daemon/main.ts",
+      "12168 12167 /usr/bin/node --require /a/tsx/preflight.cjs --import file:///a/tsx/loader.mjs /a/pi-browser-harness/src/daemon/main.ts",
+      "  500     1 less /a/pi-browser-harness/src/daemon/main.ts",
+      "  900   800 zsh",
+    ].join("\n");
+    assert.deepEqual(daemonProcessGroups(ps, 1).map((g) => [...g].sort()), [[12167, 12168]]);
+    const two = `${ps}\n 7000     1 node /b/tsx/dist/cli.mjs /b/pi-browser-harness.wt/src/daemon/main.ts`;
+    assert.equal(daemonProcessGroups(two, 1).length, 2);
+    assert.deepEqual(daemonProcessGroups(ps, 12168).map((g) => [...g]), [[12167]], "the calling process is never listed");
+  });
+});
+

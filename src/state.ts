@@ -4,6 +4,8 @@ import { asArrayOf, asNumber, asString, isRecord } from "./util/guards";
 export type BrowserState = {
   readonly namespace: string;
   readonly ownedTargetIds?: ReadonlyArray<string>;
+  // Owned tabs handed to the user (id to reason), so a later turn can still take them back after a reload.
+  readonly handedOff?: Readonly<Record<string, string>>;
   readonly harnessWindowTargetId?: string;
   readonly harnessWindowId?: number;
 };
@@ -20,6 +22,7 @@ const stateKey = (state: BrowserState): string =>
   JSON.stringify({
     namespace: state.namespace,
     ownedTargetIds: [...(state.ownedTargetIds ?? [])].sort(),
+    handedOff: Object.entries(state.handedOff ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     harnessWindowTargetId: state.harnessWindowTargetId ?? null,
     harnessWindowId: state.harnessWindowId ?? null,
   });
@@ -48,15 +51,20 @@ export const createStatePersister = (pi: Pick<ExtensionAPI, "appendEntry">): Sta
   };
 };
 
+const asStringRecord = (v: unknown): Readonly<Record<string, string>> | undefined =>
+  isRecord(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string")) : undefined;
+
 const asPersistedState = (v: unknown): Partial<BrowserState> | undefined => {
   if (!isRecord(v)) return undefined;
   const namespace = asString(v["namespace"]);
   const ownedTargetIds = asArrayOf(v["ownedTargetIds"], asString);
+  const handedOff = asStringRecord(v["handedOff"]);
   const harnessWindowTargetId = asString(v["harnessWindowTargetId"]);
   const harnessWindowId = asNumber(v["harnessWindowId"]);
   return {
     ...(namespace !== undefined ? { namespace } : {}),
     ...(ownedTargetIds !== undefined ? { ownedTargetIds } : {}),
+    ...(handedOff !== undefined ? { handedOff } : {}),
     ...(harnessWindowTargetId !== undefined ? { harnessWindowTargetId } : {}),
     ...(harnessWindowId !== undefined ? { harnessWindowId } : {}),
   };

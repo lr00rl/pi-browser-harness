@@ -6,6 +6,14 @@ import type { BrowserClient } from "../client";
 import { type InvokeContext, lookupBrowserTool, resolvePageCall } from "../util/tool";
 import { isRecord } from "../util/guards";
 
+
+// A function's source as an expression the page can call. Method shorthand (`{ f() {} }` gives "f() {}") is not an
+// expression on its own, so it is read back out of an object literal.
+const functionSource = (fn: (arg: unknown) => unknown): string => {
+  const src = fn.toString();
+  return /^(async\s+)?(function\b|\(|[A-Za-z_$][\w$]*\s*=>)/.test(src) ? `(${src})` : `(Object.values({ ${src} })[0])`;
+};
+
 export class ScriptToolError extends Error {
   constructor(readonly tool: string, readonly kind: string, message: string) {
     super(`${tool}: ${message}`);
@@ -96,7 +104,7 @@ export const createScriptApi = (client: BrowserClient, ctx: InvokeContext): Scri
       },
       readPage: (opts = {}) => text("browser_read_page", opts),
       evaluate: async (fn, arg) => {
-        const expression = typeof fn === "function" ? `(${fn.toString()})(${arg === undefined ? "undefined" : JSON.stringify(arg)})` : fn;
+        const expression = typeof fn === "function" ? `${functionSource(fn)}(${arg === undefined ? "undefined" : JSON.stringify(arg)})` : fn;
         const target = resolvePageCall(client, tab, "write");
         if (!target.success) throw new ScriptToolError("evaluate", target.error.kind, target.error.message);
         const run = () => client.evaluateJs(expression, undefined, { timeoutMs: 30_000 });

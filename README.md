@@ -368,14 +368,16 @@ time without switching the current tab under each other.
 
 Every reply that used the browser ends with one `browser_finish`. It closes the tabs the session opened, except the
 ones the agent keeps: a **deliverable** (the page is the result you asked for, such as a filled cart or a created
-document) or a **handoff** (the task is unfinished and you, or a later reply, continue from that page). Kept and
-borrowed tabs are released: they stay open and the session stops controlling them. pi sessions can run for days, so
-cleaning up per task rather than at shutdown keeps your window usable.
+document) or a **handoff** (the task is unfinished and you continue from that page). Deliverables and borrowed tabs
+are released: they stay open and the session stops controlling them. A handoff stays in the session, so a later
+reply can take it back once you are done; the handoff is saved with the session and survives a pi reload. pi
+sessions can run for days, so cleaning up per task rather than at shutdown keeps your window usable.
 
 When a step is yours (a login the agent has no credentials for, a CAPTCHA, 2FA, a permission prompt, a decision),
 the agent calls `browser_handoff` with what you need to do and stops. Until `browser_takeover`, tools that change
-that page are refused, while reads still work so the agent can see when you are done. The tab's title marker turns
-yellow, and with tab groups on, so does the session's group. A handed-off tab is never closed by the session.
+that page are refused, and `browser_close_tab` refuses it too, while reads still work so the agent can see when you
+are done. The tab's title marker turns yellow, and with tab groups on, so does the session's group. A handed-off tab
+is never closed by the session, not by `browser_finish` and not at shutdown.
 
 ```mermaid
 stateDiagram-v2
@@ -388,7 +390,8 @@ stateDiagram-v2
   owned --> closed: browser_finish, not kept
   owned --> released: browser_finish, kept
   borrowed --> released: browser_finish
-  handoff --> released: browser_finish
+  owned --> handoff: browser_finish, kept as handoff
+  handoff --> handoff: browser_finish (stays in the session)
 ```
 
 ## Scripts: several steps in one call
@@ -430,7 +433,8 @@ JS
 Each working directory (or `--session <name>`) is its own session: its tabs persist between runs until a script
 calls `browser.finish()` or you run `pbh finish`. `pbh status` shows the daemon and the session's tabs, and
 `pbh guide` prints a usage guide that matches the installed code. Without a UI, pbh cannot ask you to approve
-borrowing one of your tabs, so it only works in tabs it opens.
+borrowing one of your tabs, so it only works in tabs it opens. Run one pbh command per session at a time: two runs
+in the same session overwrite each other's record of its tabs, so give parallel work its own `--session`.
 
 For agent hosts that load skills (Claude Code, Codex and others), `agent-skill/pbh/SKILL.md` is a thin entry skill
 that tells the agent to run `pbh guide`. Nothing is installed into those hosts for you; they keep their own browser

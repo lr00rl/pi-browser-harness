@@ -13,22 +13,46 @@ import { type Result, err, ok } from "./util/result";
 
 const STOP_DEADLINE_MS = 5_000;
 
-// A daemon too old to answer Daemon.info is found by its command line: the tsx-launched src/daemon/main.ts of a
-// pi-browser-harness checkout. No `ps` (Windows) means none is found, and the restart says so.
-const findOldDaemonPids = (): Promise<ReadonlyArray<number>> =>
+// Whether a `ps` command line is a daemon: node or tsx running a pi-browser-harness checkout's src/daemon/main.ts.
+// An editor, pager or search with that path in its arguments is not one.
+export const isDaemonCommandLine = (command: string): boolean => {
+  const [exe, ...args] = command.trim().split(/\s+/);
+  if (exe === undefined || !/(^|[\\/])(node|tsx)(\.exe)?$/.test(exe)) return false;
+  return args.some((a) => /pi-browser-harness[^/\\]*[\\/]src[\\/]daemon[\\/]main\.ts$/.test(a));
+};
+
+// Daemon processes in `ps -axo pid=,ppid=,command=` output, one group per daemon. A tsx-launched daemon is two
+// processes (the tsx CLI and the node child it runs), and both match, so a match whose parent also matched joins the
+// parent's group instead of counting as a second daemon.
+export const daemonProcessGroups = (psOutput: string, selfPid: number): ReadonlyArray<ReadonlyArray<number>> => {
+  const matched = new Map<number, number>();
+  for (const line of psOutput.split("\n")) {
+    const m = /^(\d+)\s+(\d+)\s+(.*)$/.exec(line.trim());
+    if (m === null) continue;
+    const pid = Number(m[1]);
+    if (pid > 0 && pid !== selfPid && isDaemonCommandLine(m[3] ?? "")) matched.set(pid, Number(m[2]));
+  }
+  const rootOf = (pid: number): number => {
+    let cur = pid;
+    for (let parent = matched.get(cur); parent !== undefined && matched.has(parent); parent = matched.get(cur)) cur = parent;
+    return cur;
+  };
+  const groups = new Map<number, number[]>();
+  for (const pid of matched.keys()) {
+    const root = rootOf(pid);
+    const group = groups.get(root) ?? [];
+    group.push(pid);
+    groups.set(root, group);
+  }
+  return [...groups.values()];
+};
+
+// A daemon too old to answer Daemon.info is found by its command line. No `ps` (Windows) means none is found, and
+// the restart says so.
+const findOldDaemons = (): Promise<ReadonlyArray<ReadonlyArray<number>>> =>
   new Promise((resolve) => {
-    execFile("ps", ["-axo", "pid=,command="], { timeout: 3_000 }, (error, stdout) => {
-      if (error) {
-        resolve([]);
-        return;
-      }
-      const pids = stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.includes("src/daemon/main.ts") && line.includes("pi-browser-harness"))
-        .map((line) => Number(line.split(/\s+/)[0]))
-        .filter((pid) => Number.isInteger(pid) && pid > 0 && pid !== process.pid);
-      resolve(pids);
+    execFile("ps", ["-axo", "pid=,ppid=,command="], { timeout: 3_000 }, (error, stdout) => {
+      resolve(error ? [] : daemonProcessGroups(stdout, process.pid));
     });
   });
 
@@ -46,9 +70,15 @@ const waitUntilStopped = async (): Promise<boolean> => {
 // daemon loses its connection for a moment, and Chrome asks to allow remote debugging again.
 export const restartDaemon = async (client: BrowserClient, ctx: ToolHost): Promise<SetupResult> => {
   const info = await readDaemonInfo(client.transport());
-  const pids = info !== null ? [info.pid] : await findOldDaemonPids();
+  const old = info === null ? await findOldDaemons() : [];
+  const pids = info !== null ? [info.pid] : (old[0] ?? []);
   if (pids.length === 0 && (await isDaemonRunning())) {
     return err(`A daemon answers on ${DAEMON_SOCKET_PATH} but its process could not be found. Stop it by hand, then run /browser-setup.`);
+  }
+  // Without Daemon.info there is no telling which of several daemons (other checkouts, a test's own socket) owns the
+  // default socket, and stopping the wrong one breaks someone else's sessions.
+  if (old.length > 1) {
+    return err(`Several daemons are running (pid ${old.map((g) => g.join("+")).join(", ")}) and the one on ${DAEMON_SOCKET_PATH} is too old to say which it is. Stop it by hand (kill <pid>), then run /browser-setup.`);
   }
   for (const pid of pids) {
     try {
