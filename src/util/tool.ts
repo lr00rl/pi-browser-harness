@@ -228,6 +228,30 @@ const actionReceipt = async (client: BrowserClient, ownedBefore: ReadonlySet<str
   return lines.length === 0 ? "" : `\n\n${lines.join("\n")}`;
 };
 
+// Why a page-changing call may not touch `targetId`: it is handed to the user until browser_takeover.
+const handoffRefusal = (client: BrowserClient, targetId: string | undefined): ToolErr | undefined => {
+  const reason = targetId !== undefined ? client.ownership().handoffReason(targetId) : undefined;
+  if (targetId === undefined || reason === undefined) return undefined;
+  return {
+    kind: "invalid_state",
+    message: `Tab ${targetId} is handed to the user (${reason}). Wait until the user says they are done, then call browser_takeover; reading the page still works.`,
+    details: { targetId },
+  };
+};
+
+// The checks a page call made outside a tool applies (a script's page.evaluate): resolves its `tab` like a tool's,
+// and refuses a "write" on a handed-off tab. Ok carries the resolved id, or undefined for the current tab.
+export const resolvePageCall = (client: BrowserClient, tab: string | undefined, mode: PageMode): Result<string | undefined, ToolErr> => {
+  let target: string | undefined;
+  if (tab !== undefined) {
+    const resolved = resolveControlledTargetId(client, tab);
+    if (!resolved.success) return resolved;
+    target = resolved.data;
+  }
+  const refusal = mode === "write" ? handoffRefusal(client, target ?? client.current()?.targetId) : undefined;
+  return refusal === undefined ? ok(target) : err(refusal);
+};
+
 const runHandler = async <S extends TSchema, D extends TSchema>(
   def: BrowserToolDefinition<S, D>,
   client: BrowserClient,
@@ -263,15 +287,8 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
     // A tab handed to the user is theirs until browser_takeover; reading it stays allowed so the agent can see when
     // they are done. Inside a `tab` scope, current() is the named tab.
     if (def.page === "write") {
-      const tid = client.current()?.targetId;
-      const reason = tid !== undefined ? client.ownership().handoffReason(tid) : undefined;
-      if (tid !== undefined && reason !== undefined) {
-        return err({
-          kind: "invalid_state",
-          message: `Tab ${tid} is handed to the user (${reason}). Wait until the user says they are done, then call browser_takeover; reading the page still works.`,
-          details: { targetId: tid },
-        });
-      }
+      const refusal = handoffRefusal(client, client.current()?.targetId);
+      if (refusal !== undefined) return err(refusal);
     }
     if (def.foreground !== undefined) {
       const shown = await showTabIfHidden(client);

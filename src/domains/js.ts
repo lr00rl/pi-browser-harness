@@ -13,6 +13,7 @@ import { evalJs } from "./cdp-call";
 import { applyTruncation } from "../util/truncate";
 import { isRecord } from "../util/guards";
 import { revocable } from "../util/revocable";
+import { createScriptApi } from "../script/api";
 
 const COMPACT_PREVIEW_BYTES = 120;
 
@@ -164,6 +165,14 @@ const isContentItem = (v: unknown): v is ContentItem =>
 
 const ABORTED_MESSAGE = "script aborted (timeout or cancellation)";
 
+const scriptValueText = (value: unknown): string => {
+  if (value === undefined) return "(the script returned nothing)";
+  if (typeof value === "string") return value;
+  if (typeof value === "function" || typeof value === "symbol") return `(the script returned a ${typeof value})`;
+  if (typeof value === "bigint") return value.toString();
+  return JSON.stringify(value, null, 2);
+};
+
 // One script at a time per browser client. A client's scripts share its current tab (daemon.session().call
 // goes wherever the client points, and switchTab/newTab move it for every caller), so per-client is what
 // actually keeps two loops off the same tab. Two loops on one tab fight over it and, left running, pile up
@@ -204,6 +213,7 @@ const executeScript = async (
     executeFn = new AsyncFunction(
       "params", "daemon", "require", "signal", "onUpdate", "ctx",
       "console", "fetch", "JSON", "Buffer", "setTimeout", "clearTimeout",
+      "browser", "page",
       `"use strict";\n${source}`,
     );
   } catch (e) {
@@ -226,7 +236,14 @@ const executeScript = async (
   // Aborting only stops waiting for the script; the script itself keeps running. Revoking its browser
   // handle is what makes the abort real: the next daemon call throws and a navigate loop ends there.
   let ended = false;
-  const daemon = revocable(client, () => ended || ac.signal.aborted, () => new Error(`${ABORTED_MESSAGE}: the browser is no longer available to this script`));
+  const isRevoked = (): boolean => ended || ac.signal.aborted;
+  const revokedError = (): Error => new Error(`${ABORTED_MESSAGE}: the browser is no longer available to this script`);
+  const daemon = revocable(client, isRevoked, revokedError);
+  // The high-level handles go through the tools (lanes, `tab`, ownership, handoff). They are cut off the same way: a
+  // call made after the abort throws, and one in flight when it lands rejects instead of resolving.
+  const api = createScriptApi(client, { signal: ac.signal, extensionCtx });
+  const browser = revocable(api.browser, isRevoked, revokedError);
+  const page = revocable(api.page, isRevoked, revokedError);
 
   try {
     const scriptPromise = executeFn(
@@ -250,6 +267,7 @@ const executeScript = async (
       },
       extensionCtx,
       console, fetch, JSON, Buffer, setTimeout, clearTimeout,
+      browser, page,
     );
     // An aborted script settles later, usually by throwing the revocation error; nobody awaits it then.
     scriptPromise.catch(() => undefined);
@@ -260,9 +278,9 @@ const executeScript = async (
     clearTimeout(timeoutTimer);
     if (signal !== undefined) signal.removeEventListener("abort", onAbort);
 
-    if (!isRecord(result)) {
-      return err({ kind: "invalid_state", message: `Script must return an object; got ${JSON.stringify(result)}` });
-    }
+    // A plain value (a page.snapshot() string, an object of extracted data) becomes the result text; only a
+    // { content } object is read as a tool result.
+    if (!isRecord(result) || !("content" in result)) return ok({ text: scriptValueText(result) });
     const content = result["content"];
     if (!Array.isArray(content)) {
       return err({ kind: "invalid_state", message: "Script return value must have a content array" });
@@ -294,14 +312,17 @@ export const runScriptTool = defineBrowserTool({
   name: "browser_run_script",
   label: "Browser Run Script",
   description:
-    "Execute a temporary JavaScript script with full Node.js + browser-daemon access. Path must be inside tmpdir, cwd, or BH_SCRIPT_DIR. Mandatory timeout. The script is full RCE on the harness's process — only invoke scripts you wrote and reviewed.",
-  promptSnippet: "Run a temporary script with daemon + Node access (security-bounded)",
+    "Run a JavaScript file that drives the browser through `page` and `browser` handles (the same operations as the browser_* tools) and can use Node.js. Several steps in one call: act, wait, then return a snapshot. Path must be inside tmpdir, cwd, or BH_SCRIPT_DIR. Mandatory timeout. The script runs with full access to the harness process: only run scripts you wrote.",
+  promptSnippet: "Run several browser steps in one call through page/browser handles (plus Node.js)",
   promptGuidelines: [
     "Write the script with the write tool first; pass its absolute path. Use the OS temp directory rather than hardcoding /tmp.",
-    "Script bindings: params, daemon, require, signal, onUpdate, ctx, console, fetch, JSON, Buffer, setTimeout, clearTimeout.",
-    "Script MUST return { content: [{ type: 'text', text: '...' }], details?: {...} }. Throw on errors.",
-    "When the run times out or is cancelled, `daemon` is cut off: every later browser call throws, so a loop stops at its next call. Don't wrap daemon calls in a catch-all that keeps looping; check `signal.aborted` in long loops.",
-    "Only one script runs at a time per browser session (scripts share its current tab); a second call while one runs is refused. Long scrapes that navigate many pages should stay under the timeout and save progress so a rerun resumes.",
+    "Prefer one script over a chain of tool calls when the next steps are already clear: do them, wait for the expected state, and `return await page.snapshot()` so the next turn can act on fresh refs. Observe between steps only when a result decides what comes next.",
+    "page (the current tab; browser.page(id) or browser.newTab(url) for others): snapshot(), click(ref | {x,y}), type(refOrSelector, text), fill(refOrSelector, value), select(ref, {value|label|index}), check(ref, bool), press(key), goto(url), back(), reload(), waitFor({selector|text, gone?, timeout?}), waitForLoad(), scroll({...}), screenshot() (returns a path), readPage(), evaluate(fn, arg) (returns the value), call(toolName, args). Each returns the tool's text and throws on failure.",
+    "browser: tabs(), newTab(url?), page(id), finish(keep?), call(toolName, args). Calls go through the same checks as the tools: ownership, borrow approval, handoff, and `tab` scoping.",
+    "Return any value: a string or JSON-serializable data becomes the result text; { content: [{ type: 'text', text }], details? } is still accepted. Throw on errors.",
+    "Other bindings: params, daemon (the raw client, for CDP the handles do not cover), require, signal, onUpdate, ctx, console, fetch, JSON, Buffer, setTimeout, clearTimeout.",
+    "When the run times out or is cancelled, `page`, `browser` and `daemon` are cut off: every later browser call throws, so a loop stops at its next call. Don't wrap browser calls in a catch-all that keeps looping; check `signal.aborted` in long loops.",
+    "Only one script runs at a time per browser session; a second call while one runs is refused. Long scrapes that navigate many pages should stay under the timeout and save progress so a rerun resumes.",
   ],
   parameters: RunScriptArgs,
   concurrency: "parallel",

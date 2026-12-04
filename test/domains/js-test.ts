@@ -233,17 +233,23 @@ describe("browser_run_script", () => {
     assert.equal(r.data.text, "ok");
   });
 
-  test("a non-object return is invalid_state", async () => {
+  test("a plain value return becomes the result text", async () => {
     const fake = await createFakeClient();
     const r = await runScriptTool.handler({ path: await script("num.js", "return 42;") }, handlerContext(fake.client));
-    assert.equal(r.success, false);
-    assert.equal(r.error.kind, "invalid_state");
-    assert.match(r.error.message, /must return an object; got 42/);
+    assert.ok(r.success);
+    assert.equal(r.data.text, "42");
   });
 
-  test("a return without a content array is invalid_state", async () => {
+  test("an object without content is returned as JSON text", async () => {
     const fake = await createFakeClient();
     const r = await runScriptTool.handler({ path: await script("nocontent.js", "return { text: 'x' };") }, handlerContext(fake.client));
+    assert.ok(r.success);
+    assert.deepEqual(JSON.parse(r.data.text), { text: "x" });
+  });
+
+  test("a content field that is not an array is invalid_state", async () => {
+    const fake = await createFakeClient();
+    const r = await runScriptTool.handler({ path: await script("badcontent.js", "return { content: 'x' };") }, handlerContext(fake.client));
     assert.equal(r.success, false);
     assert.equal(r.error.kind, "invalid_state");
     assert.match(r.error.message, /content array/);

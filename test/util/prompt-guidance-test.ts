@@ -71,8 +71,10 @@ describe("browser prompt guidance", () => {
   it("keeps script execution safeguards and return contract available", () => {
     const tool = toolNamed("browser_run_script");
     assert.match(tool.description, /tmpdir, cwd, or BH_SCRIPT_DIR/);
-    assert.match(tool.description, /only invoke scripts you wrote and reviewed/);
-    assert.match(tool.promptGuidelines.join("\n"), /MUST return.*content/);
+    assert.match(tool.description, /only run scripts you wrote/);
+    const guidelines = tool.promptGuidelines.join("\n");
+    assert.match(guidelines, /Return any value/);
+    assert.match(guidelines, /same checks as the tools: ownership, borrow approval, handoff/);
   });
 
   it("keeps CAPTCHA recovery and header cleanup instructions available", () => {
