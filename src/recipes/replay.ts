@@ -1,6 +1,5 @@
 import type { TSchema } from "typebox";
 import { Compile } from "typebox/compile";
-import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import type { BrowserClient } from "../client";
 import { clickTool } from "../domains/click";
 import { evalJs } from "../domains/cdp-call";
@@ -22,7 +21,7 @@ import { snapshotTool } from "../domains/snapshot";
 import { closeTabTool, newTabTool } from "../domains/tabs";
 import { type Result, err } from "../util/result";
 import { sleep } from "../util/sleep";
-import type { DefinedBrowserTool, JsonObject, ToolErr, ToolOk } from "../util/tool";
+import type { DefinedBrowserTool, JsonObject, ToolErr, ToolOk, ToolHost } from "../util/tool";
 import { findTarget, sameName } from "./find";
 import { isRecord } from "../util/guards";
 import { activeJournal } from "./journal";
@@ -45,7 +44,7 @@ export type ReplayOutcome =
   | { readonly ok: true; readonly steps: number; readonly outputs: ReadonlyArray<ReplayOutput> }
   | { readonly ok: false; readonly failure: ReplayFailure };
 
-type ReplayCtx = { readonly client: BrowserClient; readonly signal: AbortSignal | undefined; readonly extensionCtx: ExtensionContext };
+type ReplayCtx = { readonly client: BrowserClient; readonly signal: AbortSignal | undefined; readonly extensionCtx: ToolHost };
 type Replayer = (args: Readonly<Record<string, unknown>>, ctx: ReplayCtx) => Promise<Result<ToolOk<unknown>, ToolErr>>;
 
 // Validating against the tool's own schema narrows the built args to what its handler takes, so no cast is needed.
@@ -268,7 +267,7 @@ const OPENS_PAGE: ReadonlySet<string> = new Set(["navigate", "new_tab"]);
 // page does not change the way the recorded run's did, stops the replay.
 export const runRecipe = async (opts: {
   readonly client: BrowserClient;
-  readonly extensionCtx: ExtensionContext;
+  readonly extensionCtx: ToolHost;
   readonly recipe: Recipe;
   readonly params: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;

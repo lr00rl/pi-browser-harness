@@ -65,11 +65,17 @@ export type ToolErr = {
   readonly details?: Readonly<Record<string, unknown>>;
 };
 
+// The part of pi's ExtensionContext a tool may use. pi passes its full context, which satisfies this; a host that is
+// not pi (bin/pbh) builds one without casting.
+export type ToolHost = Pick<ExtensionContext, "hasUI" | "cwd"> & {
+  readonly ui: Pick<ExtensionContext["ui"], "notify" | "confirm" | "select">;
+  readonly sessionManager: Pick<ExtensionContext["sessionManager"], "getSessionId">;
+};
 export type HandlerContext<T = UntypedDetails> = {
   readonly client: BrowserClient;
   readonly signal: AbortSignal | undefined;
   readonly onUpdate: (update: ToolOk<T>) => void;
-  readonly extensionCtx: ExtensionContext;
+  readonly extensionCtx: ToolHost;
 };
 
 export type ToolHandler<S extends TSchema, T = UntypedDetails> = (
@@ -168,7 +174,7 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
   args: Static<S>,
   signal: AbortSignal | undefined,
   onUpdate: ((partial: AgentToolResult<unknown>) => void) | undefined,
-  extensionCtx: ExtensionContext,
+  extensionCtx: ToolHost,
 ): Promise<Result<ToolOk<DetailsOf<D>>, ToolErr>> => {
   if (def.ensureAlive !== false) {
     if (!(await daemonSocketMayExist())) {

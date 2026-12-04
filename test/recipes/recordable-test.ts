@@ -14,7 +14,8 @@ import { observeCall } from "../../src/recipes/recordable";
 import { type ToolConcurrency, defineBrowserTool, setCallObserver } from "../../src/util/tool";
 import { isRecord } from "../../src/util/guards";
 import { ok } from "../../src/util/result";
-import { type Canned, type FakeClientOptions, axNode, createFakeClient, evaluated, flush, handlerContext } from "../domains/fake-client";
+import { type Canned, type FakeClientOptions, axNode, createFakeClient, evaluated, flush } from "../domains/fake-client";
+import { fakeCtx } from "../helpers/fake-pi";
 import { pageInfoOf, withClient } from "../domains/client-overrides";
 
 const BEFORE_URL = "https://example.test/start";
@@ -247,7 +248,7 @@ describe("recipe journal recording", () => {
     defineBrowserTool({ ...clickTool, ensureAlive: false }).register(pi, client);
     assert.ok(isRegisteredTool(registered), "click was not registered");
 
-    const result = await registered.execute("id", { x: 10, y: 20 }, undefined, undefined, handlerContext(client).extensionCtx);
+    const result = await registered.execute("id", { x: 10, y: 20 }, undefined, undefined, fakeCtx().ctx);
 
     assert.deepEqual(result.content, [{ type: "text", text: "Clicked at (10, 20)" }]);
     assert.equal(appends, 1, "the journal was never asked to append, so the rejection went untested");
@@ -274,7 +275,7 @@ describe("recipe journal recording", () => {
 
     const texts: string[] = [];
     for (let i = 0; i < 4; i++) {
-      const result = await click.execute("id", { x: 10, y: 20 }, undefined, undefined, handlerContext(client).extensionCtx);
+      const result = await click.execute("id", { x: 10, y: 20 }, undefined, undefined, fakeCtx().ctx);
       const [first] = result.content;
       texts.push(first?.type === "text" ? first.text : "");
     }

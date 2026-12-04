@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { ToolHost } from "../util/tool";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { agentDir } from "../profile/paths";
 import { isRecord } from "../util/guards";
 import { type Result, err, ok } from "../util/result";
@@ -155,7 +155,7 @@ const approvalBody = (stored: StoredRecipe, params: Readonly<Record<string, stri
 // the loop, so its exact bytes, and the values its params give to URLs' origins and file paths, must be approved
 // before it runs. Recipes under the agent dir are the user's own.
 export const approveProjectRecipe = async (
-  ctx: ExtensionContext,
+  ctx: ToolHost,
   stored: StoredRecipe,
   params: Readonly<Record<string, string>>,
 ): Promise<Result<void, string>> => {

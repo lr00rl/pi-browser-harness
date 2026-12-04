@@ -1,8 +1,7 @@
 import { Type } from "typebox";
-import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "../util/result";
-import { defineBrowserTool, type ToolErr } from "../util/tool";
+import { defineBrowserTool, type ToolErr, type ToolHost } from "../util/tool";
 import { applyParams, compileSteps, isNoEffectScript, latestTask, siteOf } from "./compile";
 import { type JournalEntry, activeJournal } from "./journal";
 import { RECIPE_NAME, type Recipe, type RecipeStep, stringifyRecipe } from "./recipe";
@@ -29,7 +28,7 @@ const SaveArgs = Type.Object({
 // The user sees exactly what will be written, then any notes on it; without a UI the agent's call is the
 // confirmation.
 export const confirmAndSave = async (
-  ctx: ExtensionContext,
+  ctx: ToolHost,
   root: string,
   recipe: Recipe,
   title: string,
@@ -160,7 +159,7 @@ const sideEffectsOf = (recipe: Recipe): ReadonlyArray<string> =>
 // ask, the repair is written unchecked and says so.
 const checkRepair = async (
   client: BrowserClient,
-  ctx: ExtensionContext,
+  ctx: ToolHost,
   recipe: Recipe,
   params: Readonly<Record<string, string>>,
   signal: AbortSignal | undefined,

@@ -15,7 +15,8 @@ import type { Component } from "@mariozechner/pi-tui";
 import { type BrowserToolDefinition, defineBrowserTool, renderToolError } from "../../src/util/tool";
 import { err, ok } from "../../src/util/result";
 import { isRecord } from "../../src/util/guards";
-import { createFakeClient, handlerContext } from "../domains/fake-client";
+import { createFakeClient } from "../domains/fake-client";
+import { fakeCtx } from "../helpers/fake-pi";
 import { stripAnsi, testTheme } from "../domains/client-overrides";
 
 const EMPTY = Type.Object({});
@@ -83,10 +84,8 @@ const register = async <D extends TSchema>(def: ProbeDefinition<D>): Promise<Reg
   return registered;
 };
 
-const execute = async (td: RegisteredTool): Promise<AgentToolResult<unknown>> => {
-  const fake = await createFakeClient();
-  return td.execute("id", {}, undefined, undefined, handlerContext(fake.client).extensionCtx);
-};
+const execute = (td: RegisteredTool): Promise<AgentToolResult<unknown>> =>
+  td.execute("id", {}, undefined, undefined, fakeCtx().ctx);
 
 const replay = (td: RegisteredTool, stored: AgentToolResult<unknown>, isError = false): Component | undefined =>
   td.renderResult?.(stored, { expanded: false, isPartial: false }, testTheme, renderContext(isError));

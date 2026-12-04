@@ -1,4 +1,5 @@
-import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ToolHost } from "../util/tool";
 import type { BrowserClient } from "../client";
 import { type CdpEndpoint, discoverEndpoint } from "../cdp/discovery";
 import { type BrowserLocation, locateBrowser } from "../browser-location";
@@ -24,7 +25,7 @@ const disambiguate = (profiles: ReadonlyArray<BrowserProfile>): ReadonlyArray<st
 };
 
 const promptForProfile = async (
-  ctx: ExtensionContext,
+  ctx: ToolHost,
   profiles: ReadonlyArray<BrowserProfile>,
   currentPin: ProfilePin | null,
   title = "Select browser profile",
@@ -169,7 +170,7 @@ export function registerProfileCommand(pi: ExtensionAPI, client: BrowserClient, 
 
 export const promptForProfileIfUnset = async (
   client: BrowserClient,
-  ctx: ExtensionContext | undefined,
+  ctx: ToolHost | undefined,
   deps: ProfileCommandDeps = {},
 ): Promise<string | undefined> => {
   if (client.profilePin()) return undefined;

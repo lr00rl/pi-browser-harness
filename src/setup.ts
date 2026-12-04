@@ -1,4 +1,5 @@
-import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import type { ToolHost } from "./util/tool";
 import type { BrowserClient } from "./client";
 import { ensureDaemon } from "./daemon/spawn";
 import { DAEMON_SOCKET_PATH } from "./daemon/protocol";
@@ -47,7 +48,7 @@ type OpenedBrowser = { readonly location: BrowserLocation; readonly family: stri
 // with a UI the user is asked; without one only a saved profile pin, which already says which browser to use, is enough.
 const openClosedBrowser = async (
   client: BrowserClient,
-  ctx: ExtensionContext | undefined,
+  ctx: ToolHost | undefined,
   deps: SetupDeps,
 ): Promise<Result<OpenedBrowser, string>> => {
   if (!(deps.canShowWindow ?? hasDisplay)()) return err(NO_BROWSER);
@@ -120,7 +121,7 @@ export type SetupResult = Result<string, string>;
 
 export async function performSetup(
   client: BrowserClient,
-  ctx?: ExtensionContext,
+  ctx?: ToolHost,
   deps: SetupDeps = {},
 ): Promise<SetupResult> {
   // Reachability decides whether setup can proceed; a browser process on this machine is not required (it may sit behind a tunnel, on the Windows host of a WSL session, or in a container).
