@@ -9,8 +9,9 @@ import { deadlineSignal, runLimited } from "./concurrency";
 import { writeFileResult } from "./io";
 import { type RefSignature, signatureOf } from "./ref-signature";
 import {
-  buildTree,
   collectInteractiveTargets,
+  nodesInViewport,
+  readPageTree,
   countNodes,
   firstNodes,
   INTERACTIVE_ROLES,
@@ -32,6 +33,12 @@ const SnapshotArgs = Type.Object({
   ),
   interestingOnly: Type.Optional(
     Type.Boolean({ default: true, description: "Drop nodes the AX engine marked uninteresting (generic containers, inline text, etc.)." }),
+  ),
+  scope: Type.Optional(
+    Type.Union([Type.Literal("full"), Type.Literal("viewport")], {
+      default: "full",
+      description: "'full' (default) = the whole page; 'viewport' = only what is on screen now, ending with a count of what is outside. Refs cover the whole page either way.",
+    }),
   ),
   maxNodes: Type.Optional(
     Type.Integer({ default: 1000, minimum: 1, maximum: 5000, description: "Cap on slim nodes returned." }),
@@ -123,6 +130,8 @@ export const snapshotTool = defineBrowserTool({
   promptGuidelines: [
     "Re-run browser_snapshot after a navigation or a major re-render to get fresh refs.",
     "Pass includeScreenshot:true ONLY if you also need to verify visual rendering (rare).",
+    "Same-site iframes (embedded editors, forms) are included under their iframe node, with working refs. Cross-site iframes run as separate targets and are not; reach them with browser_execute_js and the iframe's targetId.",
+    "scope:'viewport' keeps the outline to what is on screen (cheaper on long pages); the last line says how much is outside.",
     "format:'json' returns the raw slim structure (with `ref` and `box` per node) for programmatic use; default 'outline' is human/LLM-readable.",
   ],
   parameters: SnapshotArgs,
@@ -133,9 +142,8 @@ export const snapshotTool = defineBrowserTool({
   async handler(args, { client, signal }): Promise<Result<ToolOk<SnapshotDetails>, ToolErr>> {
     const session = client.session();
 
-    const axRes = await cdpCall(client, "Accessibility.getFullAXTree", {});
-    if (!axRes.success) return axRes;
-    const rawNodes = axRes.data.nodes;
+    const tree = await readPageTree(client, { interestingOnly: args.interestingOnly ?? true });
+    if (!tree.success) return tree;
 
     const piRes = fromClient(await client.pageInfo(), "pageInfo");
     if (!piRes.success) return piRes;
@@ -144,8 +152,15 @@ export const snapshotTool = defineBrowserTool({
 
     // Every element gets a ref, so a tool or a recipe can reach one the shown outline cut off; maxNodes limits
     // only what is shown.
-    const full = buildTree(rawNodes, { interestingOnly: args.interestingOnly ?? true, maxNodes: Number.POSITIVE_INFINITY });
-    const shown = firstNodes(full, args.maxNodes ?? 1000);
+    const full = tree.data.nodes;
+    // A viewport snapshot shows only what meets the screen; refs below still cover the whole page.
+    let onScreen: ReadonlySet<SlimNode> | undefined;
+    if (args.scope === "viewport" && piRes.data.kind === "page") {
+      const view = { x: piRes.data.scrollX, y: piRes.data.scrollY, width: piRes.data.width, height: piRes.data.height };
+      const inView = await nodesInViewport(client, full, view);
+      if (inView.success) onScreen = inView.data;
+    }
+    const shown = firstNodes(full, args.maxNodes ?? 1000, onScreen);
 
     const targets = collectInteractiveTargets(full);
 
@@ -180,8 +195,15 @@ export const snapshotTool = defineBrowserTool({
     session.setRefMap(refMap, refSig);
 
     const slim = keepOnly(full, shown);
+    const notes: string[] = [];
+    if (onScreen !== undefined) {
+      const outside = countNodes(full) - onScreen.size;
+      if (outside > 0) notes.push(`[${outside} more nodes outside the viewport: scroll, or snapshot with scope:'full']`);
+    }
+    if (tree.data.unreadFrames > 0) notes.push(`[${tree.data.unreadFrames} iframe${tree.data.unreadFrames === 1 ? "" : "s"} could not be read]`);
 
-    const text = (args.format ?? "outline") === "outline" ? renderOutline(slim) : JSON.stringify(stripInternals(slim), null, 2);
+    const body = (args.format ?? "outline") === "outline" ? renderOutline(slim) : JSON.stringify(stripInternals(slim), null, 2);
+    const text = notes.length > 0 ? `${body}\n${notes.join("\n")}` : body;
     const trunc = await applyTruncation(text, "snapshot");
 
     const shotPath = args.includeScreenshot ? await captureJpeg(client) : undefined;

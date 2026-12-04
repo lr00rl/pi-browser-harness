@@ -167,6 +167,15 @@ const ScreenOrientation = Type.Object({
   angle: Type.Integer(),
 });
 
+// A frame and its same-process children, as Page.getFrameTree reports them (recursive).
+const FrameTree = Type.Cyclic(
+  { FrameTree: Type.Object({
+    frame: Type.Object({ id: Type.String(), url: Type.String() }),
+    childFrames: Type.Optional(Type.Array(Type.Ref("FrameTree"))),
+  }) },
+  "FrameTree",
+);
+
 export const COMMANDS = {
   "Target.attachToTarget": cmd(
     Type.Object({ targetId: Type.String(), flatten: Type.Optional(Type.Boolean()) }),
@@ -465,6 +474,23 @@ export const COMMANDS = {
   "Accessibility.getFullAXTree": cmd(
     Type.Object({ depth: Type.Optional(Type.Number()), frameId: Type.Optional(Type.String()) }),
     Type.Object({ nodes: Type.Array(AxNode) }),
+  ),
+  // Only the fields the snapshot reads: frame ids and URLs. A cross-site iframe runs in its own process as a separate
+  // target and does not appear here.
+  "Page.getFrameTree": cmd(Type.Object({}), Type.Object({ frameTree: FrameTree })),
+  "DOM.getFrameOwner": cmd(
+    Type.Object({ frameId: Type.String() }),
+    Type.Object({ backendNodeId: Type.Number(), nodeId: Type.Optional(Type.Number()) }),
+  ),
+  // Layout bounds per DOM node, used to keep only what is inside the viewport. Bounds are in document coordinates.
+  "DOMSnapshot.captureSnapshot": cmd(
+    Type.Object({ computedStyles: Type.Array(Type.String()) }),
+    Type.Object({
+      documents: Type.Array(Type.Object({
+        nodes: Type.Object({ backendNodeId: Type.Optional(Type.Array(Type.Number())) }),
+        layout: Type.Object({ nodeIndex: Type.Array(Type.Number()), bounds: Type.Array(Type.Array(Type.Number())) }),
+      })),
+    }),
   ),
 };
 

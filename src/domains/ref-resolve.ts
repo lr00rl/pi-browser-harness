@@ -3,7 +3,7 @@ import { type Result, err, ok } from "../util/result";
 import type { ToolErr } from "../util/tool";
 import { type Box, boxOf } from "./box";
 import { cdpCall } from "./cdp-call";
-import { buildTree, collectInteractiveTargets } from "./ax-tree";
+import { collectInteractiveTargets, readPageTree } from "./ax-tree";
 import { type RefSignature, signatureOf } from "./ref-signature";
 
 const staleErr = (ref: string): ToolErr => ({
@@ -55,10 +55,10 @@ export const refreshRefs = async (client: BrowserClient): Promise<Result<RefRefr
   const session = client.session();
   const prev = session.refSignatures();
 
-  const axRes = await cdpCall(client, "Accessibility.getFullAXTree", {});
-  if (!axRes.success) return axRes;
-  const slim = buildTree(axRes.data.nodes, { interestingOnly: true, maxNodes: Number.POSITIVE_INFINITY });
-  const targets = collectInteractiveTargets(slim);
+  // The same tree a snapshot reads, iframes included, so refs into a frame survive the refresh.
+  const tree = await readPageTree(client, { interestingOnly: true });
+  if (!tree.success) return tree;
+  const targets = collectInteractiveTargets(tree.data.nodes);
 
   const priorRefs = session.refMappings();
   const refByBackendId = new Map<number, string>();
