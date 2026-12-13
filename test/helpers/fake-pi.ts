@@ -25,6 +25,7 @@ export type FakePi = {
   readonly tools: ReadonlyArray<string>;
   // The registered definition, so a test can run a tool's execute the way pi does.
   readonly tool: (name: string) => ToolDefinition;
+  readonly activeTools: ReadonlyArray<string>;
   readonly events: ReadonlyArray<string>;
   readonly entries: ReadonlyArray<{ readonly customType: string; readonly data: unknown }>;
   readonly flagReads: ReadonlyArray<string>;
@@ -37,7 +38,9 @@ export type FakePi = {
   readonly emit: (event: string, payload: unknown, ctx: ExtensionContext) => Promise<unknown>;
 };
 
-export const fakePi = (): FakePi => {
+// `hostTools` are tools pi itself registered, such as codemode; they start inactive.
+export const fakePi = (hostTools: ReadonlyArray<string> = []): FakePi => {
+  const active: string[] = [];
   const flags: RecordedFlag[] = [];
   const commands: RecordedCommand[] = [];
   const tools: string[] = [];
@@ -60,6 +63,11 @@ export const fakePi = (): FakePi => {
     registerTool: (td: ToolDefinition) => {
       tools.push(td.name);
       toolDefs.set(td.name, td);
+    },
+    getAllTools: () => [...hostTools, ...tools].map((name) => ({ name })),
+    getActiveTools: () => [...active],
+    setActiveTools: (names: ReadonlyArray<string>) => {
+      active.splice(0, active.length, ...names);
     },
     getFlag: (name: string): unknown => {
       flagReads.push(name);
@@ -86,6 +94,7 @@ export const fakePi = (): FakePi => {
 
   return {
     pi,
+    activeTools: active,
     flags,
     commands,
     tools,

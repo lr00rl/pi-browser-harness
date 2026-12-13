@@ -40,7 +40,7 @@ describe("browser prompt lanes are derived from the registry", () => {
       { name: "browser_beta", concurrency: "parallel" },
       { name: "custom_gamma", concurrency: "parallel" },
     ];
-    const prompt = getBrowserSystemPrompt(true, tools);
+    const prompt = getBrowserSystemPrompt(tools);
     assert.deepEqual(listedAfter(prompt, "serialized lane"), ["alpha"]);
     assert.deepEqual(listedAfter(prompt, "parallel lane"), ["beta", "custom_gamma"]);
     assert.deepEqual(laneNames(tools), {
@@ -49,11 +49,4 @@ describe("browser prompt lanes are derived from the registry", () => {
     });
   });
 
-  it("keeps the disconnected prompt's lanes identical to the connected one", () => {
-    const connected = getBrowserSystemPrompt(true);
-    const disconnected = getBrowserSystemPrompt(false);
-    for (const label of ["serialized lane", "parallel lane"]) {
-      assert.deepEqual(listedAfter(disconnected, label), listedAfter(connected, label));
-    }
-  });
 });

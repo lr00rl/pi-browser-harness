@@ -7,9 +7,10 @@ import { DEFAULT_MAX_LINES } from "@mariozechner/pi-coding-agent";
 import browserHarnessExtension, { createExtension } from "../../src/index";
 import type { BrowserClient, BrowserClientOptions } from "../../src/client";
 import type { ProfilePin } from "../../src/profile/store";
+import { SCRIPTED_BROWSER_SECTION } from "../../src/prompt";
 import { ALL_TOOLS } from "../../src/registry";
 import { applyTruncation } from "../../src/util/truncate";
-import { asString, isRecord } from "../../src/util/guards";
+import { isRecord } from "../../src/util/guards";
 import { createFakeClient, createStubTransport } from "../domains/fake-client";
 import { fakeCtx, fakePi } from "../helpers/fake-pi";
 
@@ -22,8 +23,8 @@ import { fakeCtx, fakePi } from "../helpers/fake-pi";
 // triggers), so the socket is never touched here. The namespace and client lifetime are asserted
 // through createExtension's injectable transport/client/pin factories further down.
 
-const load = () => {
-  const pi = fakePi();
+const load = (hostTools: ReadonlyArray<string> = []) => {
+  const pi = fakePi(hostTools);
   browserHarnessExtension(pi.pi);
   return pi;
 };
@@ -62,11 +63,12 @@ describe("browser harness extension", () => {
     assert.equal(pi.commands.length, commandsAfterFirst + 3);
   });
 
-  test("registers the namespace and debug-click flags at load", () => {
+  test("registers its flags at load", () => {
     const pi = load();
     assert.deepEqual(pi.flags, [
       { name: "browser-namespace", type: "string", defaultValue: undefined },
       { name: "browser-debug-clicks", type: "boolean", defaultValue: false },
+      { name: "browser-direct", type: "boolean", defaultValue: false },
     ]);
   });
 
@@ -119,14 +121,49 @@ describe("browser harness extension", () => {
     assert.ok(!message.includes("Current Page"), "no page block without a connection");
   });
 
-  test("before_agent_start appends the browser guidance to the host prompt", async () => {
+  const browserSection = async (pi: ReturnType<typeof load>): Promise<string> => {
+    const options: { sections?: Record<string, string> } = { sections: { codemode: "CODEMODE" } };
+    const event = { type: "before_agent_start", systemPrompt: "HOST PROMPT.", systemPromptOptions: options };
+    const result = await pi.emit("before_agent_start", event, fakeCtx().ctx);
+    assert.equal(result, undefined, "a returned systemPrompt replaces pi's whole prompt");
+    assert.equal(options.sections?.["codemode"], "CODEMODE", "another section was dropped");
+    return options.sections["browser"] ?? "";
+  };
+  const exposureOf = (pi: ReturnType<typeof load>): unknown => {
+    const definition: unknown = pi.tool("browser_click");
+    return isRecord(definition) ? definition["exposure"] : undefined;
+  };
+
+  test("with codemode available, tools go to codemode and the prompt keeps a short section", async () => {
+    const pi = load(["codemode"]);
+    await pi.emit("session_start", { type: "session_start" }, fakeCtx().ctx);
+    assert.equal(exposureOf(pi), "codemode");
+    assert.ok(pi.activeTools.includes("codemode"), "codemode must be on, or nothing can reach the tools");
+    assert.equal(await browserSection(pi), SCRIPTED_BROWSER_SECTION);
+  });
+
+  test("a branch that recorded other tools is brought back in line", async () => {
+    const pi = load(["codemode"]);
+    await pi.emit("session_start", { type: "session_start" }, fakeCtx().ctx);
+    pi.pi.setActiveTools(["read", "browser_click", "browser_type"]);
+    await pi.emit("session_tree", { type: "session_tree" }, fakeCtx().ctx);
+    assert.deepEqual([...pi.activeTools].sort(), ["codemode", "read"]);
+  });
+
+  test("--browser-direct declares the tools and sends the full guidance", async () => {
+    const pi = load(["codemode"]);
+    pi.setFlag("browser-direct", true);
+    await pi.emit("session_start", { type: "session_start" }, fakeCtx().ctx);
+    assert.equal(exposureOf(pi), undefined);
+    assert.ok(!pi.activeTools.includes("codemode"));
+    assert.match(await browserSection(pi), /## Browser Control/);
+  });
+
+  test("without codemode the tools stay declared, since no script could reach them", async () => {
     const pi = load();
-    const result = await pi.emit("before_agent_start", { type: "before_agent_start", systemPrompt: "HOST PROMPT." }, fakeCtx().ctx);
-    assert.ok(isRecord(result));
-    const prompt = asString(result["systemPrompt"]) ?? "";
-    assert.ok(prompt.startsWith("HOST PROMPT."));
-    assert.ok(prompt.length > "HOST PROMPT.".length, "nothing was appended");
-    assert.match(prompt, /browser_/);
+    await pi.emit("session_start", { type: "session_start" }, fakeCtx().ctx);
+    assert.equal(exposureOf(pi), undefined);
+    assert.match(await browserSection(pi), /## Browser Control/);
   });
 
   test("session_shutdown without a client still removes spilled output directories", async () => {

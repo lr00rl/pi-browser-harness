@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { type BrowserClient, type BrowserClientOptions, createBrowserClient } from "./client";
-import { getBrowserSystemPrompt } from "./prompt";
+import { BROWSER_NAMESPACE, SCRIPTED_BROWSER_SECTION, getBrowserSystemPrompt } from "./prompt";
 import { registerSetupCommand } from "./setup";
 import { registerProfileCommand } from "./profile/command";
 import { registerBackgroundCommand } from "./background";
@@ -15,7 +15,7 @@ import type { CdpTransport } from "./cdp/types";
 import { setDebugClicks } from "./util/debug";
 import { neverActivate, setNeverActivate } from "./util/activation";
 import { asBoolean, asString } from "./util/guards";
-import { type BrowserTool, setCallObserver } from "./util/tool";
+import { type BrowserTool, type ToolPlacement, setCallObserver } from "./util/tool";
 import type { Result } from "./util/result";
 import { activeJournal, createJournal, journalDir, setActiveJournal } from "./recipes/journal";
 import { observeCall } from "./recipes/recordable";
@@ -90,6 +90,18 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   let state: BrowserState | undefined;
   const persister = createStatePersister(pi);
   let client: BrowserClient | null = null;
+  let scripted = false;
+
+  // pi restores the tools a branch recorded, whatever their exposure: one recorded with declared browser tools would
+  // bring all of them back, and one recorded without codemode would leave them unreachable. pi itself turns codemode on
+  // only for MCP servers that need it.
+  const keepScripted = (): void => {
+    if (!scripted) return;
+    const own = harnessRegistry.tools().map((tool) => tool.name);
+    const active = pi.getActiveTools();
+    const next = [...new Set([...active.filter((name) => !own.includes(name)), "codemode"])];
+    if (next.length !== active.length || next.some((name) => !active.includes(name))) pi.setActiveTools(next);
+  };
 
   pi.registerFlag("browser-namespace", {
     description: "Browser daemon namespace. Default: auto-generated",
@@ -97,6 +109,11 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   });
   pi.registerFlag("browser-debug-clicks", {
     description: "Enable debug click overlay (saves annotated screenshots to /tmp)",
+    type: "boolean",
+    default: false,
+  });
+  pi.registerFlag("browser-direct", {
+    description: "Declare every browser tool to the model instead of calling them from codemode scripts",
     type: "boolean",
     default: false,
   });
@@ -230,7 +247,20 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     setActiveJournal(createJournal(journalDir(), ctx.sessionManager.getSessionId()));
     setCallObserver(observeCall);
 
-    harnessRegistry.register(pi, client);
+    // 46 declarations cost about 35,000 characters in every request, and most sessions never open the browser.
+    scripted = asBoolean(pi.getFlag("browser-direct")) !== true && pi.getAllTools().some((tool) => tool.name === "codemode");
+    const placement: ToolPlacement = scripted
+      ? {
+          exposure: "codemode",
+          namespace: {
+            name: BROWSER_NAMESPACE,
+            description: "Control the user's running Chrome: search the web, read pages, navigate, click, type, take screenshots.",
+            instructions: getBrowserSystemPrompt(harnessRegistry.tools()),
+          },
+        }
+      : {};
+    harnessRegistry.register(pi, client, placement);
+    keepScripted();
     registerSetupCommand(pi, client);
     registerProfileCommand(pi, client);
     registerRecipeCommand(pi, client);
@@ -264,11 +294,17 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     const restored = restoreState(ctx, resolveNamespace());
     state = restored;
     persister.markPersisted(restored);
+    keepScripted();
   });
 
+  // A section, not a returned `systemPrompt`: returning one replaces the whole prompt for the run, which drops the
+  // sections pi adds later (codemode, mcp_servers).
   pi.on("before_agent_start", (event) => {
-    return {
-      systemPrompt: event.systemPrompt + getBrowserSystemPrompt(client?.status().alive ?? false, harnessRegistry.tools()),
+    // pi added `sections` after the version this package type-checks against.
+    const options: typeof event.systemPromptOptions & { sections?: Record<string, string> } = event.systemPromptOptions;
+    options.sections = {
+      ...options.sections,
+      browser: scripted ? SCRIPTED_BROWSER_SECTION : getBrowserSystemPrompt(harnessRegistry.tools()),
     };
   });
 };

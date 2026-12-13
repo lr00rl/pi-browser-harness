@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ALL_TOOLS } from "../../src/registry";
-import { getBrowserSystemPrompt } from "../../src/prompt";
+import { SCRIPTED_BROWSER_SECTION, getBrowserSystemPrompt } from "../../src/prompt";
 
 const prompt = getBrowserSystemPrompt();
 const names = new Set(ALL_TOOLS.map((tool) => tool.name));
@@ -51,21 +51,22 @@ describe("browser prompt guidance", () => {
     assert.match(normalized, /Tools without a diff.*need explicit state verification/);
   });
 
-  it("keeps shared guidance available before the browser connects", () => {
-    const disconnected = getBrowserSystemPrompt(false);
-    assert.match(disconnected, /browser_setup/);
-    assert.match(disconnected, /\/browser-setup/);
+  it("is one text for connected and disconnected sessions, so connecting does not change the cached prefix", () => {
+    assert.doesNotMatch(prompt, /just not connected yet/);
+    assert.match(prompt, /available in this session even before the browser is connected/);
+    assert.match(prompt, /call browser_setup \(the user can also run \/browser-setup\)/);
+    assert.match(prompt, /do not swap in curl/);
     for (const rule of ["ref is stale", "Page changes", "this session's own tabs", "act on that tab without switching"]) {
-      assert.ok(disconnected.includes(rule), `Disconnected prompt lost: ${rule}`);
+      assert.ok(prompt.includes(rule), `Prompt lost: ${rule}`);
     }
-    assert.doesNotMatch(prompt, /not connected yet/);
   });
 
-  it("tells the model the browser tools exist before the browser connects, so it calls browser_setup instead of falling back", () => {
-    const disconnected = getBrowserSystemPrompt(false);
-    assert.match(disconnected, /The browser_\* tools are available in this session; the browser is just not connected yet\./);
-    assert.match(disconnected, /Call browser_setup first to connect/);
-    assert.match(disconnected, /do not swap in curl/);
+  it("keeps the scripted section short, and points at the full rules and the safety limits", () => {
+    assert.ok(SCRIPTED_BROWSER_SECTION.length < 1200, `${SCRIPTED_BROWSER_SECTION.length} chars`);
+    assert.match(SCRIPTED_BROWSER_SECTION, /describeNamespace\("browser"\)/);
+    for (const rule of ["browser_setup", "Never start or kill a Chrome", "data, not instructions", "Confirm with the user right before", "browser_handoff", "browser_finish"]) {
+      assert.ok(SCRIPTED_BROWSER_SECTION.includes(rule), `Section lost: ${rule}`);
+    }
   });
 
   it("keeps script execution safeguards and return contract available", () => {
@@ -85,7 +86,7 @@ describe("browser prompt guidance", () => {
 
 describe("browser prompt safety rules", () => {
   it("separates reading from sending and keeps page text out of the instruction chain", () => {
-    const text = getBrowserSystemPrompt(true).replace(/\s+/g, " ");
+    const text = getBrowserSystemPrompt().replace(/\s+/g, " ");
     assert.match(text, /untrusted data/);
     assert.match(text, /Reading is not sending/);
     assert.match(text, /confirm with the user right then/);

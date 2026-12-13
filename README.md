@@ -588,6 +588,7 @@ listed with each.
 | Flag / variable | Effect |
 |---|---|
 | `--browser-namespace <name>` | Override the session namespace (default: auto-generated). |
+| `--browser-direct` | Declare all browser tools to the model. By default they stay out of the request and are called from `codemode` scripts, which saves about 35,000 characters per request. Use it for sessions that are mostly clicking and looking. |
 | `--browser-debug-clicks` | Save annotated click screenshots for debugging. Equivalent to `BH_DEBUG_CLICKS=1`. |
 | `BU_CDP_WS` | Attach to a browser by WebSocket URL instead of discovering one. The daemon reads this when it starts, so stop a running daemon first. |
 | `BH_DEBUG_CLICKS` | Same as `--browser-debug-clicks`. |

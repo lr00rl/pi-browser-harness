@@ -87,6 +87,13 @@ export type ToolHandler<S extends TSchema, T = UntypedDetails> = (
 
 export type ToolConcurrency = "serialized" | "parallel";
 
+// How pi offers a tool to the model. Empty: declared in every request. With `exposure: "codemode"` the declaration
+// stays out of the request and codemode scripts call the tool, finding it through its namespace.
+export type ToolPlacement = {
+  readonly exposure?: "codemode";
+  readonly namespace?: { readonly name: string; readonly description: string; readonly instructions: string };
+};
+
 // What a tool does to the one tab it acts on: "read" only observes the page, "write" can change it.
 export type PageMode = "read" | "write";
 
@@ -123,7 +130,7 @@ export type BrowserTool = Pick<
   BrowserToolDefinition<TSchema>,
   "name" | "label" | "description" | "promptSnippet" | "promptGuidelines" | "concurrency" | "ensureAlive" | "foreground" | "page"
 > & {
-  readonly register: (pi: Pick<ExtensionAPI, "registerTool">, client: BrowserClient) => void;
+  readonly register: (pi: Pick<ExtensionAPI, "registerTool">, client: BrowserClient, placement?: ToolPlacement) => void;
   // Runs the tool outside pi's tool loop (a browser_run_script page handle, bin/pbh) with the same lane, tab scoping
   // and checks as a model's call. `args` is untrusted and validated against the tool's parameters first.
   readonly invoke: (client: BrowserClient, args: unknown, ctx: InvokeContext) => Promise<Result<ToolOk<unknown>, ToolErr>>;
@@ -364,11 +371,13 @@ const runHandler = async <S extends TSchema, D extends TSchema>(
 const toPiTool = <S extends TSchema, D extends TSchema>(
   def: BrowserToolDefinition<S, D>,
   client: BrowserClient,
+  placement: ToolPlacement,
 ): ToolDefinition<S> => {
   const defRenderCall = def.renderCall;
   const defRenderResult = def.renderResult;
   const isDetails = detailsGuard(def.details);
   return {
+    ...placement,
     name: def.name,
     label: def.label,
     description: def.description,
@@ -430,8 +439,8 @@ export const defineBrowserTool = <S extends TSchema, D extends TSchema = Untyped
   };
   const tool: DefinedBrowserTool<S, D> = {
     ...def,
-    register: (pi, client) => {
-      pi.registerTool(toPiTool(def, client));
+    register: (pi, client, placement = {}) => {
+      pi.registerTool(toPiTool(def, client, placement));
     },
     invoke: async (client, args, ctx) => {
       argsCheck ??= compileArgsCheck();

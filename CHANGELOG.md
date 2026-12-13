@@ -2,6 +2,18 @@
 
 All notable changes to pi-browser-harness will be documented in this file.
 
+## Unreleased
+
+### Changed
+
+- **Browser tools are called from codemode scripts by default.** Declaring all 46 cost about 35,000 characters in every request, including sessions that never open the browser. They now stay out of the request, the prompt keeps a short section with the safety limits, and the full rules are the `browser` namespace's instructions. `--browser-direct` declares them as before, and so does a pi without `codemode`.
+- **The skill says when to reach for the browser.** Its description told the model to use the browser when the user asked to automate, scrape, or test a site, so a model answering a question about a live page fetched raw HTML instead. It now names the cases: how a site looks or behaves, whether a change landed, a page behind a login or rendered by JavaScript, and current facts from a web search.
+
+### Fixed
+
+- **The browser guidance no longer replaces pi's whole system prompt.** It was added by returning `systemPrompt`, which dropped the `codemode` and `mcp_servers` sections pi adds later. It is now a prompt section.
+- **Connecting the browser no longer changes the prompt.** The "not connected yet" notice disappeared after `browser_setup`, so the next turn missed the whole prompt cache.
+
 ## 0.19.2 — 2026-11-14
 
 ### Fixed

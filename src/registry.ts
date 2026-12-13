@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import type { BrowserClient } from "./client";
-import type { BrowserTool } from "./util/tool";
+import type { BrowserTool, ToolPlacement } from "./util/tool";
 import { type Result, err, ok } from "./util/result";
 import { clickTool } from "./domains/click";
 import { typeTool, pressKeyTool, dispatchKeyTool } from "./domains/keyboard";
@@ -106,7 +106,7 @@ export type ToolRegistry = {
   // Register every tool that has not been registered with this pi instance yet. Safe to call on
   // every session_start: tools added after an earlier call land on the next one, and a fresh pi
   // instance (pi builds one per session but reuses this cached module) gets every tool again.
-  readonly register: (pi: ToolRegistrar, client: BrowserClient) => void;
+  readonly register: (pi: ToolRegistrar, client: BrowserClient, placement?: ToolPlacement) => void;
 };
 
 const duplicateName = (name: string): RegistryError => ({
@@ -142,12 +142,12 @@ export const createToolRegistry = (initial: ReadonlyArray<BrowserTool> = ALL_TOO
     tools: () => [...tools],
     add,
     addAll,
-    register: (pi, client) => {
+    register: (pi, client, placement) => {
       const registered = registeredByPi.get(pi) ?? new Set<string>();
       registeredByPi.set(pi, registered);
       for (const tool of tools) {
         if (registered.has(tool.name)) continue;
-        tool.register(pi, client);
+        tool.register(pi, client, placement);
         registered.add(tool.name);
       }
     },

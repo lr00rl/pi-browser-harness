@@ -38,6 +38,7 @@ const fakePi = (): FakePi => {
       registered.push(td.name);
     },
     getFlag: () => undefined,
+    getAllTools: () => [],
     appendEntry: () => undefined,
     on: (event: string, handler: SessionStartHandler) => {
       if (event === "session_start") onSessionStart = handler;
