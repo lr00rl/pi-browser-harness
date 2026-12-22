@@ -125,7 +125,7 @@ Three things follow from that:
 | Tool | Purpose |
 |---|---|
 | `browser_web_search` | Query → ranked `{title, url, snippet, rank}`, by scraping a real search results page in your Chrome. No API key. Links only. Walks the fallback ladder Google → Bing → DuckDuckGo → Brave until one answers, or searches only the `engine` you name. |
-| `browser_read_page` | Reader mode. A `url` (opened and closed in its own tab) or an owned `targetId` → clean article text, boilerplate stripped. |
+| `browser_read_page` | Reader mode. A `url` (opened and closed in its own tab), a controlled `targetId` / `tab`, or no args for the current controlled tab → clean article text, boilerplate stripped. |
 
 Both run in isolated tabs and never disturb your current page.
 

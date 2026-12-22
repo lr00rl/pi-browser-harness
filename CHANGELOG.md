@@ -11,6 +11,8 @@ All notable changes to pi-browser-harness will be documented in this file.
 
 ### Fixed
 
+- **`browser_read_page` reads the current or `tab`-scoped controlled tab when `url` is omitted.** Passing `{}` or `{ tab }` (including `page.readPage()` in `browser_run_script`) used to fail with `provide either url or targetId`, and `targetId` now also resolves unique 8+ hex prefixes of owned tabs.
+- **The scripted browser section states how `api("browser")` and `browser_*` return values work.** `api("browser")` lists names only, so the prompt shows looking up tool signatures alongside `describeNamespace("browser")` and notes that `browser_*` calls resolve to plain text strings with second-based wait timeouts.
 - **The browser guidance no longer replaces pi's whole system prompt.** It was added by returning `systemPrompt`, which dropped the `codemode` and `mcp_servers` sections pi adds later. It is now a prompt section.
 - **Connecting the browser no longer changes the prompt.** The "not connected yet" notice disappeared after `browser_setup`, so the next turn missed the whole prompt cache.
 

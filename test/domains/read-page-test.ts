@@ -260,6 +260,57 @@ describe("browser_read_page by targetId", () => {
     assert.equal(r.success, true);
     assert.equal(fake.callsTo("Runtime.evaluate").filter((c) => String(c.params["expression"]).includes("window.open")).length, 1);
   });
+
+  test("omitting url and targetId reads the current controlled tab", async () => {
+    const fake = await createFakeClient({ evaluate: () => ok(CAPTURE) });
+    const r = await readPageTool.handler({}, handlerContext(fake.client));
+    assert.equal(r.success, true);
+    assert.equal(details(r.data.details).title, "An Article");
+    assert.equal(fake.callsTo("Target.attachToTarget").length, 0);
+    assert.equal(fake.callsTo("Target.detachFromTarget").length, 0);
+  });
+
+  test("omitting url and targetId refuses an unowned, unborrowed current tab", async () => {
+    const fake = await createFakeClient({ evaluate: () => ok(CAPTURE) });
+    fake.ownership.remove("t1");
+    const r = await readPageTool.handler({}, handlerContext(fake.client));
+    assert.equal(r.success, false);
+    assert.equal(r.error.kind, "invalid_state");
+    assert.equal(r.error.message, "Tab t1 is not owned or borrowed by this session.");
+  });
+
+  test("omitting url and targetId with no attached tab is invalid_state", async () => {
+    const fake = await createFakeClient();
+    const client = withClient(fake.client, { current: () => null });
+    const r = await readPageTool.handler({}, handlerContext(client));
+    assert.equal(r.success, false);
+    assert.equal(r.error.kind, "invalid_state");
+    assert.equal(r.error.message, "No tab attached.");
+  });
+
+  test("resolves a unique 8+ hex prefix in both targetId and the page tab parameter", async () => {
+    const fullId = "47A22FAA7A1D9A4BF1F7E30711AC50EC";
+    const fake = await createFakeClient({
+      canned: {
+        "Target.getTargets": ok({
+          targetInfos: [
+            { targetId: "t1", type: "page", title: "Fake", url: "https://example.test/" },
+            { targetId: fullId, type: "page", title: "Docs", url: "https://example.test/docs" },
+          ],
+        }),
+        "Target.attachToTarget": [ok({ sessionId: "s1" }), ok({ sessionId: "s-prefix" }), ok({ sessionId: "s-scoped" })],
+      },
+      evaluate: () => ok(CAPTURE),
+      ownedTargetIds: ["t1", fullId],
+    });
+    const byTargetId = await readPageTool.handler({ targetId: "47A22FAA" }, handlerContext(fake.client));
+    assert.equal(byTargetId.success, true);
+
+    const ctx = handlerContext(fake.client);
+    const byTab = await readPageTool.invoke(fake.client, { tab: "47A22FAA" }, { signal: ctx.signal, extensionCtx: ctx.extensionCtx });
+    assert.equal(byTab.success, true);
+    assert.equal(fake.client.current()?.targetId, "t1");
+  });
 });
 
 describe("toPageCapture", () => {

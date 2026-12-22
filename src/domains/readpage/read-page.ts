@@ -1,6 +1,6 @@
 import { borrowSession } from "../../cdp/target-factory";
 import { Type } from "typebox";
-import { controlsTarget } from "../tab-resolve";
+import { HEX_PREFIX, controlsTarget, resolveControlledTargetId } from "../tab-resolve";
 import { Compile } from "typebox/compile";
 import { parseJson } from "../../schemas/parse";
 import { type Result, err, ok } from "../../util/result";
@@ -28,7 +28,10 @@ const LOAD_TIMEOUT_MS = 15_000;
 const ReadPageArgs = Type.Object({
   url: Type.Optional(Type.String({ description: "URL to open in an isolated tab, read, then close." })),
   targetId: Type.Optional(
-    Type.String({ description: "Read an already-open tab this session controls instead of opening a URL." }),
+    Type.String({
+      description:
+        "Read an already-open tab this session controls (exact targetId or unique 8+ hex prefix) instead of opening a URL. Omit both url and targetId to read the current controlled tab.",
+    }),
   ),
 });
 
@@ -127,14 +130,22 @@ const readOpenedUrl = async (
   }
 };
 
+const resolveTargetForRead = (client: BrowserClient, targetId: string): Result<string, ToolErr> => {
+  if (controlsTarget(client, targetId)) return ok(targetId);
+  if (HEX_PREFIX.test(targetId)) {
+    const resolved = resolveControlledTargetId(client, targetId);
+    if (resolved.success || resolved.error.kind === "invalid_args") return resolved;
+  }
+  return err({ kind: "invalid_state", message: `Tab ${targetId} is not owned or borrowed by this session.` });
+};
+
 const readOwnedTab = async (
   client: BrowserClient,
   targetId: string,
 ): Promise<Result<ToolOk<ReadPageDetails>, ToolErr>> => {
-  if (!controlsTarget(client, targetId)) {
-    return err({ kind: "invalid_state", message: `Tab ${targetId} is not owned or borrowed by this session.` });
-  }
-  const borrowed = await borrowSession(client, targetId);
+  const target = resolveTargetForRead(client, targetId);
+  if (!target.success) return target;
+  const borrowed = await borrowSession(client, target.data);
   if (!borrowed.success) return fromClient(borrowed, "Target.attachToTarget");
   try {
     const captured = await evalJs(client, PAGE_CAPTURE_EXPR, borrowed.data.sessionId);
@@ -149,7 +160,7 @@ export const readPageTool = defineBrowserTool({
   name: "browser_read_page",
   label: "Browser Read Page",
   description:
-    "Read a page as clean article text — main content with nav/ads/boilerplate stripped. Pass a url (opened in an isolated tab, read, then closed) or a targetId of a controlled tab. Reader-mode counterpart to browser_web_search.",
+    "Read a page as clean article text: main content with nav/ads/boilerplate stripped. Pass a url (opened in an isolated tab, read, then closed), pass targetId or tab for a controlled tab, or omit all to read the current controlled tab. Reader-mode counterpart to browser_web_search.",
   promptSnippet: "Read a page's main content as clean text",
   promptGuidelines: [
     "Returns readable main-article text — use this over browser_snapshot/browser_execute_js when you want an article's content for reading or research.",
@@ -162,7 +173,12 @@ export const readPageTool = defineBrowserTool({
   async handler(args, { client, signal }): Promise<Result<ToolOk<ReadPageDetails>, ToolErr>> {
     if (args.url !== undefined && args.url.length > 0) return readOpenedUrl(client, args.url, signal);
     if (args.targetId !== undefined && args.targetId.length > 0) return readOwnedTab(client, args.targetId);
-    return err({ kind: "invalid_args", message: "provide either url or targetId" });
+    if (args.url !== undefined || args.targetId !== undefined) {
+      return err({ kind: "invalid_args", message: "provide a non-empty url or targetId, or omit both to read the current tab" });
+    }
+    const cur = client.current();
+    if (!cur) return err({ kind: "invalid_state", message: "No tab attached." });
+    return readOwnedTab(client, cur.targetId);
   },
   renderResult(result, expanded) {
     return renderExpandableText(result.details.render, expanded);

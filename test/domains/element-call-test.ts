@@ -81,11 +81,16 @@ describe("browser_read_page on an owned tab", () => {
     assert.equal(detached[0]?.params["sessionId"], "s-read");
   });
 
-  test("neither url nor targetId is invalid_args", async () => {
-    const fake = await createFakeClient();
-    const r = await readPageTool.handler({}, handlerContext(fake.client));
-    assert.equal(r.success, false);
-    assert.equal(r.error.kind, "invalid_args");
+  test("neither url nor targetId reads the current owned tab; an empty string is invalid_args", async () => {
+    const fake = await createFakeClient({
+      evaluate: () => ok({ url: "https://example.test/", title: "Home", blocks: [], bodyText: "hello world" }),
+    });
+    const okRead = await readPageTool.handler({}, handlerContext(fake.client));
+    assert.equal(okRead.success, true);
+
+    const empty = await readPageTool.handler({ url: "" }, handlerContext(fake.client));
+    assert.equal(empty.success, false);
+    assert.equal(empty.error.kind, "invalid_args");
   });
 });
 

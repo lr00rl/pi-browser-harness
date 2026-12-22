@@ -2,7 +2,7 @@ import type { BrowserClient } from "../client";
 import { type Result, err, ok } from "../util/result";
 import type { ToolErr } from "../util/tool";
 
-const HEX_PREFIX = /^[0-9A-Fa-f]{8,}$/;
+export const HEX_PREFIX = /^[0-9A-Fa-f]{8,}$/;
 
 export const ownershipDeniedMessage = (id: string, namespace: string): string =>
   `Tab ${id} is not owned by this harness session (namespace: ${namespace}). ` +

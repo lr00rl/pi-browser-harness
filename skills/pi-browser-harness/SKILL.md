@@ -28,7 +28,7 @@ What do you need to know?
   │     → browser_web_search    (ranked SERP — links only; follow up with browser_read_page)
   │
   ├─ An article's main content as clean text?
-  │     → browser_read_page     (reader mode — a url or an owned targetId → boilerplate stripped)
+  │     → browser_read_page     (reader mode — a url, a controlled targetId/tab, or {} for current tab)
   │
   ├─ JS errors / why did nothing happen after an action?
   │     → browser_console     (DIAGNOSTIC — only when something looks broken)

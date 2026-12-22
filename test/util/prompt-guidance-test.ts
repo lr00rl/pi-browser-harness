@@ -61,9 +61,12 @@ describe("browser prompt guidance", () => {
     }
   });
 
-  it("keeps the scripted section short, and points at the full rules and the safety limits", () => {
+  it("keeps the scripted section short, and points at the full rules, tool signatures, return types, and safety limits", () => {
     assert.ok(SCRIPTED_BROWSER_SECTION.length < 1200, `${SCRIPTED_BROWSER_SECTION.length} chars`);
     assert.match(SCRIPTED_BROWSER_SECTION, /describeNamespace\("browser"\)/);
+    assert.match(SCRIPTED_BROWSER_SECTION, /lists tool names only/);
+    assert.match(SCRIPTED_BROWSER_SECTION, /plain text string, never a JSON object/);
+    assert.match(SCRIPTED_BROWSER_SECTION, /expression, timeoutMs/);
     for (const rule of ["browser_setup", "Never start or kill a Chrome", "data, not instructions", "Confirm with the user right before", "browser_handoff", "browser_finish"]) {
       assert.ok(SCRIPTED_BROWSER_SECTION.includes(rule), `Section lost: ${rule}`);
     }
