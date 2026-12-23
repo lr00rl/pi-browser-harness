@@ -1,6 +1,6 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { readLines } from "./lines";
-import { lstatSync, unlinkSync } from "node:fs";
+import { lstatSync, unlinkSync, utimesSync } from "node:fs";
 import { destroyQuietly } from "./socket";
 import { probeSocket, startupLockPath, withStartupLock } from "./socket-claim";
 import { errnoCode } from "../util/guards";
@@ -11,6 +11,7 @@ import {
   serialize,
   DAEMON_SOCKET_PATH,
   DAEMON_MAX_CLIENTS,
+  SOCKET_KEEPFRESH_MS,
 } from "./protocol";
 
 export type ClientSocket = {
@@ -29,6 +30,7 @@ export type Disposer = () => void;
 export type IpcServerOptions = {
   readonly socketPath?: string;
   readonly maxClients?: number;
+  readonly keepFreshIntervalMs?: number;
 };
 
 export type IpcServer = {
@@ -64,7 +66,32 @@ export const isDaemonAlreadyRunning = (e: unknown): boolean => errnoCode(e) === 
 export const createIpcServer = (options: IpcServerOptions = {}): IpcServer => {
   const socketPath = options.socketPath ?? DAEMON_SOCKET_PATH;
   const maxClients = options.maxClients ?? DAEMON_MAX_CLIENTS;
+  const keepFreshIntervalMs = options.keepFreshIntervalMs ?? SOCKET_KEEPFRESH_MS;
   let server: Server | null = null;
+  let keepFreshTimer: ReturnType<typeof setInterval> | null = null;
+
+  const stopKeepFresh = (): void => {
+    if (keepFreshTimer) {
+      clearInterval(keepFreshTimer);
+      keepFreshTimer = null;
+    }
+  };
+
+  const startKeepFresh = (): void => {
+    stopKeepFresh();
+    if (process.platform === "win32" || keepFreshIntervalMs <= 0) return;
+    const timer = setInterval(() => {
+      if (!server) return;
+      try {
+        const now = new Date();
+        utimesSync(socketPath, now, now);
+      } catch {
+        // Best-effort timestamp refresh against OS /tmp reapers.
+      }
+    }, keepFreshIntervalMs);
+    timer.unref();
+    keepFreshTimer = timer;
+  };
   // Sockets that have not registered yet, by their temporary id.
   const anonymous = new Map<string, ClientSocket>();
   const clients = new Map<string, ClientSocket>();
@@ -189,6 +216,7 @@ export const createIpcServer = (options: IpcServerOptions = {}): IpcServer => {
   const start = async (): Promise<void> => {
     if (process.platform !== "win32") {
       await withStartupLock(startupLockPath(socketPath), claimSocket);
+      startKeepFresh();
       return;
     }
     // A named pipe is not a filesystem entry: one in use is a live daemon, with nothing to reap or lock.
@@ -199,6 +227,7 @@ export const createIpcServer = (options: IpcServerOptions = {}): IpcServer => {
 
   const stop = (): Promise<void> =>
     new Promise((resolve) => {
+      stopKeepFresh();
       // Stopping is not a client leaving: no disconnect handler runs for sockets torn down here.
       for (const [, client] of clients) {
         client.registered = false;

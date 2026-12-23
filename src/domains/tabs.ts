@@ -7,6 +7,7 @@ import { GROUP_COLOR, HANDOFF_COLOR, taskGroupTitle, updateSessionGroup } from "
 import { cdpCallBrowser, evalJs, fromClient } from "./cdp-call";
 import { resolveControlledTargetId, resolveOwnedTargetId } from "./tab-resolve";
 import { HANDOFF_MARK, OWNED_MARK, titleMarkExpression } from "../util/title-mark";
+import { autoApproveBorrow } from "../util/borrow-mode";
 
 const BORROW_APPROVAL_TIMEOUT_MS = 60_000;
 const BORROW_BLOCKED_SCHEMES = [
@@ -136,13 +137,6 @@ export const switchTabTool = defineBrowserTool({
           details: { targetId: args.targetId, url: tab.url },
         });
       }
-      if (!extensionCtx.hasUI) {
-        return err({
-          kind: "invalid_state",
-          message: "Borrowing an existing tab requires interactive user approval.",
-          details: { targetId: args.targetId },
-        });
-      }
       if (signal?.aborted) {
         return err({
           kind: "invalid_state",
@@ -150,24 +144,33 @@ export const switchTabTool = defineBrowserTool({
           details: { targetId: args.targetId },
         });
       }
-      const approved = await extensionCtx.ui.confirm(
-        "Allow control of existing Chrome tab?",
-        confirmationText(tab.title, tab.url),
-        { timeout: BORROW_APPROVAL_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) },
-      );
-      if (!approved) {
-        return err({
-          kind: "invalid_state",
-          message: "User declined access to this tab.",
-          details: { targetId: args.targetId },
-        });
-      }
-      if (signal?.aborted) {
-        return err({
-          kind: "invalid_state",
-          message: "Borrowing the tab was aborted after approval.",
-          details: { targetId: args.targetId },
-        });
+      if (!autoApproveBorrow()) {
+        if (!extensionCtx.hasUI) {
+          return err({
+            kind: "invalid_state",
+            message: "Borrowing an existing tab requires interactive user approval (or /browser-borrow auto).",
+            details: { targetId: args.targetId },
+          });
+        }
+        const approved = await extensionCtx.ui.confirm(
+          "Allow control of existing Chrome tab?",
+          confirmationText(tab.title, tab.url),
+          { timeout: BORROW_APPROVAL_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) },
+        );
+        if (!approved) {
+          return err({
+            kind: "invalid_state",
+            message: "User declined access to this tab.",
+            details: { targetId: args.targetId },
+          });
+        }
+        if (signal?.aborted) {
+          return err({
+            kind: "invalid_state",
+            message: "Borrowing the tab was aborted after approval.",
+            details: { targetId: args.targetId },
+          });
+        }
       }
       resolved = tab.targetId;
       borrowed = true;

@@ -118,9 +118,22 @@ export const DAEMON_SOCKET_PATH =
     ? "\\\\.\\pipe\\pi-browser-daemon"
     : "/tmp/pi-browser-daemon.sock";
 
-// Every new daemon connection makes Chrome ask "Allow remote debugging?" again and brings Chrome forward, so the
-// daemon outlives a working day of idle gaps. The socket is only reachable by this user.
+// Every new daemon connection makes Chrome ask "Allow remote debugging?" again and brings Chrome forward. While Chrome
+// is actively connected, the daemon stays alive indefinitely regardless of idle gaps; this timeout reaps an unattached
+// daemon that has neither clients nor an open Chrome link.
 export const DAEMON_IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000;
+
+// macOS's `periodic daily` sweeps `/private/tmp` entries untouched for 3 days; refreshing the socket's timestamps keeps
+// a long-lived daemon discoverable across multi-day spans.
+export const SOCKET_KEEPFRESH_MS = 6 * 60 * 60 * 1000;
+
+export const parseDaemonIdleTimeoutEnv = (env: NodeJS.ProcessEnv = process.env): number | "off" | undefined => {
+  const raw = env["PI_BROWSER_DAEMON_IDLE_MS"]?.trim().toLowerCase();
+  if (raw === undefined || raw === "") return undefined;
+  if (raw === "0" || raw === "off" || raw === "false" || raw === "never") return "off";
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined;
+};
 
 export const DAEMON_MAX_CLIENTS = 16;
 

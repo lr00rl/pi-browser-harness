@@ -580,7 +580,8 @@ listed with each.
 | `/browser-setup` | Connect pi to your browser. Run once; idempotent. |
 | `/browser-profile` | Pick which browser profile the agent works in. Remembered across sessions. |
 | `/browser-background` | On by default: the browser is never brought forward. `off` lets a tool that needs the page on screen bring a hidden tab forward. Remembered across sessions. See [Working in the background](#working-in-the-background). |
-| `/browser-status` | Connection state, selected profile, background mode, the daemon's pid, uptime and whether it runs this checkout's code, the Chrome link, whether `DevToolsActivePort` is readable, and the current page. |
+| `/browser-borrow` | `ask` by default: prompts in Pi before borrowing one of your existing tabs (`allowUnowned:true`). `auto` lets local sessions, headless subagents, and `pbh` borrow non-privileged tabs without prompting (borrowed tabs are still never closed). Remembered across sessions. |
+| `/browser-status` | Connection state, selected profile, background and borrow modes, the daemon's pid, uptime and whether it runs this checkout's code, the Chrome link, whether `DevToolsActivePort` is readable, and the current page. |
 | `/browser-restart-daemon` | Stop the shared daemon and start this checkout's. Use it when `/browser-status` says the daemon's code changed. Every pi session loses its connection for a moment and Chrome asks to allow remote debugging again, so it asks first. |
 | `/browser-reload-daemon` | Reconnect this session to the daemon. It does not restart the daemon. Rarely needed: the transport reconnects on its own. |
 | `/browser-recipe` | Replay a saved recipe: `/browser-recipe NAME key=value`. No name lists recipes. |
@@ -596,6 +597,8 @@ listed with each.
 | `BH_SCRIPT_DIR` | Additional directory `browser_run_script` will accept paths from. |
 | `PI_BROWSER_DEDICATED_WINDOW` | `1` keeps agent tabs in a dedicated background window instead of your window. |
 | `PI_BROWSER_TAB_GROUPS` | `1` opts in to agent tab groups in your window (off by default; see "Where agent tabs go"). |
+| `PI_BROWSER_AUTO_APPROVE_BORROW` | `1` or `auto` overrides `/browser-borrow` to skip the per-tab borrow confirmation prompt; `0` or `ask` forces prompting. |
+| `PI_BROWSER_DAEMON_IDLE_MS` | Idle timeout (ms, or `off`) once Chrome is disconnected and no clients remain. While Chrome is connected, the daemon stays alive indefinitely so Chrome does not re-prompt for remote debugging. |
 | `PI_BROWSER_NODE` | Node executable used to run the daemon. Defaults to the one running pi, or `node` from `PATH` when pi is a Bun-compiled binary. |
 
 ---

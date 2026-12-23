@@ -254,4 +254,49 @@ describe("createDaemon (ipc server + cdp bridge)", { skip: SKIP }, () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("keepAliveWhileChromeOpen never idle-exits while Chrome is open, and re-arms once Chrome disconnects", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pbh-daemon-"));
+    const socketPath = join(dir, "d.sock");
+    const ipcServer = createIpcServer({ socketPath, maxClients: 4 });
+    let chromeAlive = true;
+    const closeHandlers: Array<() => void> = [];
+    const baseBridge = createCdpBridge({
+      discoverWsUrl: () => Promise.resolve(err(cdpError("discovery_failed", "stubbed"))),
+      connectTimeoutMs: 50,
+    });
+    const bridge: CdpBridge = {
+      ...baseBridge,
+      isAlive: () => chromeAlive,
+      onClose: (h) => { closeHandlers.push(h); },
+    };
+    const exits: number[] = [];
+    const daemon = createDaemon({
+      ipcServer,
+      cdpBridge: bridge,
+      idleTimeoutMs: 35,
+      keepAliveWhileChromeOpen: true,
+      exit: (code) => { exits.push(code); },
+      log: () => undefined,
+    });
+    try {
+      await daemon.start();
+      assert.equal(daemon.idleTimerArmed(), false, "no idle timer while Chrome is connected");
+      const c = await register(socketPath, "client-a");
+      c.socket.destroy();
+      await sleep(80);
+      assert.deepEqual(exits, [], "daemon must stay alive across idle gaps while Chrome is connected");
+      assert.equal(daemon.idleTimerArmed(), false);
+
+      // Once Chrome itself closes, the idle timer arms and reaps the unattached daemon.
+      chromeAlive = false;
+      for (const h of closeHandlers) h();
+      assert.equal(daemon.idleTimerArmed(), true);
+      assert.ok(await waitFor(() => exits.length === 1, 500));
+      assert.deepEqual(exits, [0]);
+    } finally {
+      await daemon.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

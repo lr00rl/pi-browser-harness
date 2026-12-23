@@ -4,7 +4,8 @@ import { BROWSER_NAMESPACE, SCRIPTED_BROWSER_SECTION, getBrowserSystemPrompt } f
 import { registerSetupCommand } from "./setup";
 import { registerProfileCommand } from "./profile/command";
 import { registerBackgroundCommand } from "./background";
-import { type ProfilePin, readBackgroundMode, readPin } from "./profile/store";
+import { registerBorrowCommand } from "./borrow";
+import { type ProfilePin, readBackgroundMode, readBorrowMode, readPin } from "./profile/store";
 import { type BrowserState, createStatePersister, restoreState } from "./state";
 import { ALL_TOOLS, type RegistryError, createToolRegistry } from "./registry";
 import { cleanupTempDirs } from "./util/truncate";
@@ -14,6 +15,7 @@ import type { OwnershipSnapshot } from "./cdp/ownership";
 import type { CdpTransport } from "./cdp/types";
 import { setDebugClicks } from "./util/debug";
 import { neverActivate, setNeverActivate } from "./util/activation";
+import { autoApproveBorrow, setAutoApproveBorrow } from "./util/borrow-mode";
 import { asBoolean, asString } from "./util/guards";
 import { type BrowserTool, type ToolPlacement, setCallObserver } from "./util/tool";
 import type { Result } from "./util/result";
@@ -71,6 +73,7 @@ export type ExtensionDeps = {
   readonly createClient?: (opts: BrowserClientOptions) => BrowserClient;
   readonly readPin?: () => Promise<ProfilePin | null>;
   readonly readBackgroundMode?: () => Promise<boolean>;
+  readonly readBorrowMode?: () => Promise<boolean>;
 };
 
 export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) => void) => (pi: ExtensionAPI): void => {
@@ -78,6 +81,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   const createClient = deps.createClient ?? createBrowserClient;
   const loadPin = deps.readPin ?? readPin;
   const loadBackgroundMode = deps.readBackgroundMode ?? readBackgroundMode;
+  const loadBorrowMode = deps.readBorrowMode ?? readBorrowMode;
 
   // Flags are only readable once pi has parsed them, which is after registration and before the
   // first session event; reading at load time always yielded undefined (#browser-namespace).
@@ -119,6 +123,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
   });
 
   registerBackgroundCommand(pi, deps.readBackgroundMode ? { readBackgroundMode: deps.readBackgroundMode } : {});
+  registerBorrowCommand(pi, deps.readBorrowMode ? { readBorrowMode: deps.readBorrowMode } : {});
 
   pi.registerCommand("browser-status", {
     description: "Show browser connection status and current page",
@@ -137,6 +142,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
         ...(await daemonStatusLines(client)),
       ];
       lines.push(`Background mode: ${neverActivate() ? "on (the browser is never brought forward)" : "off (a hidden tab is brought forward when a tool needs it on screen)"} — change with /browser-background`);
+      lines.push(`Borrow existing tabs: ${autoApproveBorrow() ? "auto (borrowed without prompting)" : "ask (prompts in Pi before borrowing)"} — change with /browser-borrow`);
       if (s.remoteBrowserId) lines.push(`Browser ID: ${s.remoteBrowserId}`);
       if (s.alive) {
         const info = await client.pageInfo();
@@ -200,6 +206,7 @@ export const createExtension = (deps: ExtensionDeps = {}): ((pi: ExtensionAPI) =
     setDebugClicks(asBoolean(pi.getFlag("browser-debug-clicks")) ?? false);
     // Re-read every session start, like the pin: another pi session may have changed it.
     setNeverActivate(await loadBackgroundMode());
+    setAutoApproveBorrow(await loadBorrowMode());
 
     // Re-read the on-disk profile pin every session start: another pi session may have changed it since this client was created.
     const profilePin = await loadPin();

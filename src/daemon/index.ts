@@ -1,11 +1,14 @@
 import { createIpcServer, isDaemonAlreadyRunning, type IpcServer } from "./server";
 import { createCdpBridge, type CdpBridge, type SendToClient } from "./bridge";
-import { DAEMON_IDLE_TIMEOUT_MS } from "./protocol";
+import { DAEMON_IDLE_TIMEOUT_MS, parseDaemonIdleTimeoutEnv } from "./protocol";
 
 export type DaemonDeps = {
   readonly ipcServer?: IpcServer;
   readonly cdpBridge?: CdpBridge;
   readonly idleTimeoutMs?: number;
+  // When true (default in production unless idleTimeoutMs is explicitly injected), the daemon never
+  // idle-exits while holding an open, user-approved Chrome WebSocket connection.
+  readonly keepAliveWhileChromeOpen?: boolean;
   // Ends the process once shutdown has released the socket and the Chrome connection.
   readonly exit?: (code: number) => void;
   // One line per lifecycle event; defaults to the process's stdout.
@@ -30,7 +33,10 @@ export const describeError = (e: unknown): string => (e instanceof Error ? (e.st
 export const createDaemon = (deps: DaemonDeps = {}): Daemon => {
   const ipcServer = deps.ipcServer ?? createIpcServer();
   const cdpBridge = deps.cdpBridge ?? createCdpBridge();
-  const idleTimeoutMs = deps.idleTimeoutMs ?? DAEMON_IDLE_TIMEOUT_MS;
+  const envIdle = deps.idleTimeoutMs === undefined ? parseDaemonIdleTimeoutEnv() : undefined;
+  const idleDisabled = envIdle === "off";
+  const idleTimeoutMs = deps.idleTimeoutMs ?? (typeof envIdle === "number" ? envIdle : DAEMON_IDLE_TIMEOUT_MS);
+  const keepAliveWhileChromeOpen = deps.keepAliveWhileChromeOpen ?? (deps.idleTimeoutMs === undefined && envIdle === undefined);
   const exit = deps.exit ?? ((code: number): void => { process.exit(code); });
   const log = deps.log ?? ((line: string): void => { console.log(`${LOG_PREFIX} ${line}`); });
 
@@ -54,13 +60,16 @@ export const createDaemon = (deps: DaemonDeps = {}): Daemon => {
 
   const resetIdleTimer = (): void => {
     cancelIdleTimer();
-    if (ipcServer.clientCount() === 0) {
-      idleTimer = setTimeout(() => {
-        idleTimer = null;
-        log(`Idle timeout — no clients for ${idleTimeoutMs / 60000} minutes. Shutting down.`);
-        void stop();
-      }, idleTimeoutMs);
-    }
+    if (idleDisabled) return;
+    if (ipcServer.clientCount() > 0) return;
+    if (keepAliveWhileChromeOpen && cdpBridge.isAlive()) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (ipcServer.clientCount() > 0) return;
+      if (keepAliveWhileChromeOpen && cdpBridge.isAlive()) return;
+      log(`Idle timeout — no clients for ${idleTimeoutMs / 60000} minutes. Shutting down.`);
+      void stop();
+    }, idleTimeoutMs);
   };
 
   ipcServer.onMessage((msg, client) => {
@@ -91,6 +100,7 @@ export const createDaemon = (deps: DaemonDeps = {}): Daemon => {
       action: "shutdown",
       reason: "chrome_disconnected",
     });
+    resetIdleTimer();
   });
 
   ipcServer.onConnect(() => { cancelIdleTimer(); });

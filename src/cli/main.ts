@@ -9,8 +9,9 @@ import { createDaemonTransport } from "../daemon/transport";
 import { DAEMON_SOCKET_PATH } from "../daemon/protocol";
 import { ensureDaemon, isDaemonRunning } from "../daemon/spawn";
 import { daemonCodeState, describeDaemon, readDaemonInfo } from "../daemon/info-client";
-import { readBackgroundMode, readPin } from "../profile/store";
+import { readBackgroundMode, readBorrowMode, readPin } from "../profile/store";
 import { setNeverActivate } from "../util/activation";
+import { setAutoApproveBorrow } from "../util/borrow-mode";
 import { lookupBrowserTool } from "../util/tool";
 import { headlessHost } from "../host";
 import { readSessionOwnership, sessionNamespace, writeSessionOwnership } from "./session";
@@ -70,6 +71,7 @@ const main = async (argv: ReadonlyArray<string>): Promise<number> => {
 
   const namespace = sessionNamespace(process.cwd(), opts.session);
   setNeverActivate(await readBackgroundMode());
+  setAutoApproveBorrow(await readBorrowMode());
   const saved = readSessionOwnership(namespace);
   const client = createBrowserClient({
     namespace,
