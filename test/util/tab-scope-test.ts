@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import "../../src/registry";
-import { ok } from "../../src/util/result";
+import { err, ok } from "../../src/util/result";
+import { cdpError } from "../../src/cdp/errors";
 import { defineBrowserTool, lookupBrowserTool } from "../../src/util/tool";
 import { cdpCall } from "../../src/domains/cdp-call";
 import { createFakeClient, evaluated } from "../domains/fake-client";
 import { fakeCtx } from "../helpers/fake-pi";
+
+const errResult = (kind: "session_not_found", message: string) => err(cdpError(kind, message));
 
 // Two owned tabs, t1 (attached first, session s1) and t2 (attached on demand, session s2).
 const twoTabs = (extra: Readonly<Record<string, unknown>> = {}) =>
@@ -117,6 +120,28 @@ describe("per-call tab targeting", () => {
     assert.ok(!r.success);
     assert.equal(r.error.kind, "invalid_args");
     assert.equal(fake.callsTo("Runtime.evaluate").length, 0);
+  });
+
+  it("re-attaches a named tab once when Chrome dropped its CDP session, preserving current()", async () => {
+    const fake = await twoTabs({
+      "Runtime.evaluate": [
+        evaluated(1),
+        errResult("session_not_found", "Session with given id not found"),
+        evaluated(1),
+      ],
+    });
+    // First call attaches t2 as s2.
+    const first = await probeTool.invoke(fake.client, { tab: "aaaaaaaa" }, invokeCtx);
+    assert.ok(first.success);
+    // Second call hits session_not_found on s2, transparently re-attaches t2 as s3, and succeeds!
+    const second = await probeTool.invoke(fake.client, { tab: "aaaaaaaa" }, invokeCtx);
+    assert.ok(second.success, second.success ? "" : second.error.message);
+    assert.equal(second.data.text, "aaaaaaaa22222222");
+    assert.deepEqual(
+      fake.callsTo("Runtime.evaluate").map((c) => c.sessionId),
+      ["s2", "s2", "s3"],
+    );
+    assert.deepEqual(fake.client.current(), { targetId: "t1", sessionId: "s1" });
   });
 
   it("adds `tab` to the schema pi sees for page tools only", async () => {

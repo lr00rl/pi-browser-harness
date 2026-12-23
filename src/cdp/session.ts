@@ -357,6 +357,29 @@ export const createCdpSession = (
     return ok(sid);
   };
 
+  // Deduplicates concurrent re-attaches when parallel calls discover at once that Chrome dropped a tab's session.
+  const reattaching = new Map<string, Promise<Result<string, CdpError>>>();
+  const recoverDeadSession = (tid: string, deadSid: string): Promise<Result<string, CdpError>> => {
+    const cur = tabs.get(tid)?.sessionId;
+    if (cur !== undefined && cur !== deadSid) return Promise.resolve(ok(cur));
+    const inflight = reattaching.get(tid);
+    if (inflight) return inflight;
+    const wasCurrent = targetId === tid && sessionId === deadSid;
+    forgetSession(deadSid);
+    const run = attachFresh(tid, true)
+      .then((res) => {
+        if (res.success && wasCurrent && targetId === null) {
+          setCurrent(tid, res.data);
+        }
+        return res;
+      })
+      .finally(() => {
+        reattaching.delete(tid);
+      });
+    reattaching.set(tid, run);
+    return run;
+  };
+
   const discoverPages = async (): Promise<Result<ReadonlyArray<PageTarget>, CdpError>> => {
     const discovering = await req("Target.setDiscoverTargets", { discover: true }, null);
     if (!discovering.success) return discovering;
@@ -539,14 +562,23 @@ export const createCdpSession = (
     writeRequestCount() {
       return currentTab()?.writes ?? 0;
     },
-    call(method, ...args) {
+    async call(method, ...args) {
       const [params, opts] = args;
+      const tid = scopedTargetId();
       const sid = scopedSessionId();
       // A scoped tab whose session is gone (closed mid-call) must not fall through to a browser-level send.
       if (sid === null && scope.getStore() !== undefined) {
-        return Promise.resolve(err(cdpError("session_not_found", `no session for tab ${scope.getStore() ?? ""}`, method)));
+        return err(cdpError("session_not_found", `no session for tab ${scope.getStore() ?? ""}`, method));
       }
-      return req(method, params, sid, opts);
+      const first = await req(method, params, sid, opts);
+      if (first.success || first.error.kind !== "session_not_found" || tid === null || sid === null) {
+        return first;
+      }
+      // Chrome dropped this tab's CDP session (renderer swap, Memory Saver discard, or missed detach notice).
+      // Re-attach the same target once and resend if the target itself is still alive.
+      const recovered = await recoverDeadSession(tid, sid);
+      if (!recovered.success) return first;
+      return req(method, params, recovered.data, opts);
     },
     callOnTarget(method, params, sid, opts) {
       return req(method, params, sid, opts);

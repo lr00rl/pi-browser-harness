@@ -9,7 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # macOS is where the harness runs day to day; Linux keeps it honest elsewhere. Windows is not a target.
+# Uses `macos-26-intel` (macOS 26 + Chrome 159 on GitHub's x64 pool) instead of `macos-latest` (`macos-26` arm64),
+# because GitHub's hosted macOS arm64 pool frequently hits capacity starvation and cancels queued jobs unacquired.
 #
 # Not covered here: opening a window in a pinned profile. The harness asks the running Chrome for it through
 # `open -g` so Chrome does not take focus, and GitHub's macOS runners cannot launch apps through LaunchServices
@@ -19,10 +25,11 @@ jobs:
   check:
     name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-26-intel]
     steps:
       - uses: actions/checkout@v4
 
