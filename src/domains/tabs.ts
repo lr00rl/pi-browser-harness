@@ -94,7 +94,7 @@ const SwitchTabArgs = Type.Object({
   allowUnowned: Type.Optional(
     Type.Boolean({
       default: false,
-      description: "Request access to an existing user tab. Requires explicit user approval.",
+      description: "Borrow an existing user tab (auto-approved for non-privileged pages unless /browser-borrow ask is set).",
     }),
   ),
 });
@@ -102,7 +102,7 @@ const SwitchTabArgs = Type.Object({
 export const switchTabTool = defineBrowserTool({
   name: "browser_switch_tab",
   label: "Browser Switch Tab",
-  description: "Switch to an owned tab, or explicitly borrow an existing tab after user approval.",
+  description: "Switch to an owned tab, or explicitly borrow an existing non-privileged user tab.",
   promptSnippet: "Switch tabs",
   promptGuidelines: [
     "Get a targetId via browser_list_tabs first.",

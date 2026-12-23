@@ -28,37 +28,41 @@ after(() => {
   if (savedAgentDir === undefined) Reflect.deleteProperty(process.env, "PI_CODING_AGENT_DIR");
   else process.env["PI_CODING_AGENT_DIR"] = savedAgentDir;
   rmSync(sandbox, { recursive: true, force: true });
-  setAutoApproveBorrow(false);
+  setAutoApproveBorrow(true);
 });
 
 beforeEach(() => {
   rmSync(pinFilePath(), { force: true });
-  setAutoApproveBorrow(false);
+  setAutoApproveBorrow(true);
 });
 
 describe("borrow mode setting and /browser-borrow", () => {
-  test("defaults to ask (false), round-trips cleanly, and preserves profile + background settings", async () => {
-    assert.equal(await readBorrowMode(), false);
+  test("defaults to auto (true), round-trips cleanly, and preserves profile + background settings", async () => {
+    assert.equal(await readBorrowMode(), true);
     await writePin(pin);
     await writeBackgroundMode(false);
-    assert.equal((await writeBorrowMode(true)).success, true);
-    assert.equal(await readBorrowMode(), true);
-    assert.equal(await readBackgroundMode(), false);
-    assert.deepEqual(await readPin(), pin);
-
     assert.equal((await writeBorrowMode(false)).success, true);
     assert.equal(await readBorrowMode(), false);
+    assert.equal(await readBackgroundMode(), false);
+    assert.deepEqual(await readPin(), pin);
+    assert.deepEqual(JSON.parse(readFileSync(pinFilePath(), "utf8")), {
+      version: 1,
+      profile: pin,
+      background: false,
+      autoApproveBorrow: false,
+    });
+
+    assert.equal((await writeBorrowMode(true)).success, true);
+    assert.equal(await readBorrowMode(), true);
     const raw: unknown = JSON.parse(readFileSync(pinFilePath(), "utf8"));
     assert.deepEqual(raw, { version: 1, profile: pin, background: false });
   });
 
-  test("/browser-borrow auto enables headless and UI-free borrowing while keeping privileged pages blocked", async () => {
+  test("default auto mode enables headless and UI-free borrowing while keeping privileged pages blocked, and /browser-borrow ask restores prompting", async () => {
     const pi = fakePi();
     registerBorrowCommand(pi.pi);
     const cmd = pi.command("browser-borrow");
 
-    const ctx = fakeCtx({ hasUI: false });
-    await cmd.handler("auto", ctx.ctx);
     assert.equal(autoApproveBorrow(), true);
     assert.equal(await readBorrowMode(), true);
 
@@ -95,5 +99,16 @@ describe("borrow mode setting and /browser-borrow", () => {
     );
     assert.equal(blockedRes.success, false);
     assert.match(blockedRes.error.message, /privileged Chrome page/);
+
+    // Switching to /browser-borrow ask restores interactive approval requirement.
+    await cmd.handler("ask", fakeCtx({ hasUI: false }).ctx);
+    assert.equal(autoApproveBorrow(), false);
+    assert.equal(await readBorrowMode(), false);
+    const askBlocked = await switchTabTool.handler(
+      { targetId: "u-normal", allowUnowned: true },
+      { ...handlerContext(client), extensionCtx: fakeCtx({ hasUI: false }).ctx },
+    );
+    assert.equal(askBlocked.success, false);
+    assert.match(askBlocked.error.message, /interactive user approval/);
   });
 });

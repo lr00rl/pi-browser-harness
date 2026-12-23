@@ -8,8 +8,8 @@ export type BorrowCommandDeps = {
   readonly writeBorrowMode?: (auto: boolean) => Promise<Result<void, string>>;
 };
 
-const ASK_LABEL = "Ask: confirm in Pi before borrowing one of your existing tabs (default)";
-const AUTO_LABEL = "Auto: let local agents and pbh borrow existing non-privileged tabs without prompting";
+const AUTO_LABEL = "Auto: let local agents and pbh borrow existing non-privileged tabs without prompting (default)";
+const ASK_LABEL = "Ask: confirm in Pi before borrowing one of your existing tabs";
 
 const ASK_NOTICE =
   "Borrow existing tabs: ask ✓\nBorrowing an existing Chrome tab (allowUnowned:true) requires interactive confirmation in Pi. Saved.";
@@ -47,13 +47,13 @@ export function registerBorrowCommand(pi: ExtensionAPI, deps: BorrowCommandDeps 
           ctx.ui.notify(`Borrow mode is ${describe(current)}. Run /${BORROW_COMMAND} auto or /${BORROW_COMMAND} ask to change it.`, "info");
           return;
         }
-        const options = [`${current ? " " : "✓"} ${ASK_LABEL}`, `${current ? "✓" : " "} ${AUTO_LABEL}`];
+        const options = [`${current ? "✓" : " "} ${AUTO_LABEL}`, `${current ? " " : "✓"} ${ASK_LABEL}`];
         const answer = await ctx.ui.select("Borrow existing Chrome tabs", options);
         if (answer === undefined) {
           ctx.ui.notify(`Borrow mode unchanged (${describe(current)}).`, "info");
           return;
         }
-        wanted = answer === options[1];
+        wanted = answer === options[0];
       }
 
       const saved = await write(wanted);

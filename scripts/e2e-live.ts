@@ -114,10 +114,13 @@ async function main(): Promise<void> {
   const udd = mkdtempSync(join(tmpdir(), "pbh-e2e-"));
   const port = 9600 + Math.floor(Math.random() * 300);
   const chromeArgs = [`--user-data-dir=${udd}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check", "about:blank"];
+  // Headless macOS x64 VMs (e.g. GitHub's macos-26-intel) lack a hardware GPU; without --disable-gpu,
+  // compositor hit-testing stalls Input.dispatchMouseEvent until the 10s CDP call timeout.
+  const headlessArgs = ["--headless=new", "--disable-gpu"];
   const frontBefore = WINDOWED ? await frontApp() : "";
   const chrome = WINDOWED && process.platform === "darwin"
     ? spawn("open", ["-g", "-n", "-a", "Google Chrome", "--args", ...chromeArgs], { stdio: "ignore" })
-    : spawn(CHROME, [...(WINDOWED ? [] : ["--headless=new"]), ...chromeArgs], { stdio: "ignore", detached: true });
+    : spawn(CHROME, [...(WINDOWED ? [] : headlessArgs), ...chromeArgs], { stdio: "ignore", detached: true });
   let daemon: ReturnType<typeof createDaemon> | undefined;
   let wsUrl: string | undefined;
   try {

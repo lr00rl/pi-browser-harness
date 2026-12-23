@@ -21,7 +21,7 @@ type PinFile = {
   readonly profile: ProfilePin | null;
   // Background mode (/browser-background). This fork defaults it to on, so an absent key reads as on and off is stored as false.
   readonly background?: boolean;
-  // Borrowed-tab approval (/browser-borrow). Defaults to false ("ask"), so an absent key reads as false and true is stored when auto.
+  // Borrowed-tab approval (/browser-borrow). This fork defaults it to true ("auto"), so an absent key reads as true and false ("ask") is stored when off.
   readonly autoApproveBorrow?: boolean;
 };
 
@@ -56,7 +56,7 @@ type Settings = {
   readonly autoApproveBorrow: boolean;
 };
 
-const NO_SETTINGS: Settings = { profile: null, background: true, autoApproveBorrow: false };
+const NO_SETTINGS: Settings = { profile: null, background: true, autoApproveBorrow: true };
 
 // A missing or unreadable file is the defaults, not an error: nothing has been chosen yet.
 const readSettings = async (): Promise<Settings> => {
@@ -69,7 +69,7 @@ const readSettings = async (): Promise<Settings> => {
   const parsed = parseJson(raw, pinFileValidator);
   if (!parsed.success) return NO_SETTINGS;
   const background = parsed.data.background !== false;
-  const autoApproveBorrow = parsed.data.autoApproveBorrow === true;
+  const autoApproveBorrow = parsed.data.autoApproveBorrow !== false;
   const profile = parsed.data.profile;
   if (profile === null) return { profile: null, background, autoApproveBorrow };
   const { userDataDir, profileDir, label, savedAt } = profile;
@@ -98,7 +98,7 @@ const writeSettings = async (settings: Settings, what: string): Promise<Result<v
     version: CURRENT_VERSION,
     profile: settings.profile,
     ...(settings.background ? {} : { background: false }),
-    ...(settings.autoApproveBorrow ? { autoApproveBorrow: true } : {}),
+    ...(settings.autoApproveBorrow ? {} : { autoApproveBorrow: false }),
   };
   try {
     await mkdir(dirname(target), { recursive: true });

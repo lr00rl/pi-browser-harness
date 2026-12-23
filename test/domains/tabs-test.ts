@@ -1,4 +1,4 @@
-import { test, describe } from "node:test";
+import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { createFakeClient, type FakeClient } from "./fake-client";
@@ -7,7 +7,12 @@ import { withClient } from "./client-overrides";
 import { closeTabTool, currentTabTool, listTabsTool, newTabTool, switchTabTool } from "../../src/domains/tabs";
 import { type CdpError, cdpError } from "../../src/cdp/errors";
 import type { TabInfo } from "../../src/cdp/types";
+import { setAutoApproveBorrow } from "../../src/util/borrow-mode";
 import { type Result, err, ok } from "../../src/util/result";
+
+afterEach(() => {
+  setAutoApproveBorrow(true);
+});
 
 const TABS: ReadonlyArray<TabInfo> = [
   { targetId: "t1", title: "Mine", url: "https://example.test/mine", owned: true },
@@ -211,7 +216,8 @@ describe("browser_switch_tab", () => {
     assert.deepEqual(switched, []);
   });
 
-  test("borrowing fails closed when interactive UI is unavailable", async () => {
+  test("borrowing in ask mode fails closed when interactive UI is unavailable", async () => {
+    setAutoApproveBorrow(false);
     const fake = await createFakeClient();
     const switched: string[] = [];
     const client = withClient(fake.client, {
@@ -231,7 +237,8 @@ describe("browser_switch_tab", () => {
     assert.deepEqual(switched, []);
   });
 
-  test("borrowing asks for approval and does not add the tab to ownership", async () => {
+  test("borrowing in ask mode asks for approval and does not add the tab to ownership", async () => {
+    setAutoApproveBorrow(false);
     const fake = await createFakeClient();
     const switched: string[] = [];
     const approval: string[] = [];
@@ -295,7 +302,8 @@ describe("browser_switch_tab", () => {
     assert.deepEqual(r.error.details, { targetId: "12345678" });
   });
 
-  test("a declined borrow never switches tabs", async () => {
+  test("a declined borrow in ask mode never switches tabs", async () => {
+    setAutoApproveBorrow(false);
     const fake = await createFakeClient();
     const switched: string[] = [];
     const client = withClient(fake.client, {

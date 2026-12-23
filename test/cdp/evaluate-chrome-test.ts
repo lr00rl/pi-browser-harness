@@ -84,7 +84,7 @@ describe("Runtime.evaluate params against real Chrome", { skip: chromePath === u
   before(async () => {
     profile = mkdtempSync(join(tmpdir(), "pbh-eval-"));
     // Its own process group, so cleanup can stop Chrome's helper processes too.
-    chrome = spawn(chromePath ?? "", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], {
+    chrome = spawn(chromePath ?? "", ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "about:blank"], {
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
     });

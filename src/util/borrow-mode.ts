@@ -1,7 +1,8 @@
-// Borrowed-tab approval mode: by default ("ask"), borrowing an existing unowned user tab prompts in Pi's
-// TUI. Setting `/browser-borrow auto` (saved in src/profile/store.ts) or PI_BROWSER_AUTO_APPROVE_BORROW=1
-// trusts local sessions (including headless subagents and pbh) to borrow non-privileged tabs without a prompt.
-let enabled = false;
+// Borrowed-tab approval mode: in this fork it defaults to "auto" (true) so local Pi sessions, headless subagents,
+// and pbh can borrow non-privileged user tabs without prompting (privileged pages stay blocked and borrowed tabs
+// are never closed). `/browser-borrow ask` (saved in src/profile/store.ts) or PI_BROWSER_AUTO_APPROVE_BORROW=ask
+// restores the interactive confirmation prompt.
+let enabled = true;
 
 export const setAutoApproveBorrow = (on: boolean): void => {
   enabled = on;
