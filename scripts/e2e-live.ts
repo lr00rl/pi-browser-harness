@@ -114,9 +114,16 @@ async function main(): Promise<void> {
   const udd = mkdtempSync(join(tmpdir(), "pbh-e2e-"));
   const port = 9600 + Math.floor(Math.random() * 300);
   const chromeArgs = [`--user-data-dir=${udd}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check", "about:blank"];
-  // Headless macOS x64 VMs (e.g. GitHub's macos-26-intel) lack a hardware GPU; without --disable-gpu,
-  // compositor hit-testing stalls Input.dispatchMouseEvent until the 10s CDP call timeout.
-  const headlessArgs = ["--headless=new", "--disable-gpu"];
+  // Headless macOS x64 VMs (e.g. GitHub's macos-26-intel) lack a hardware GPU and freeze compositor frames on
+  // backgrounded tabs after a target=_blank popup activates; disabling GPU + backgrounding/occlusion throttling
+  // keeps Input.dispatchMouseEvent responsive on non-active tabs in headless mode.
+  const headlessArgs = [
+    "--headless=new",
+    "--disable-gpu",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-features=CalculateNativeWinOcclusion",
+  ];
   const frontBefore = WINDOWED ? await frontApp() : "";
   const chrome = WINDOWED && process.platform === "darwin"
     ? spawn("open", ["-g", "-n", "-a", "Google Chrome", "--args", ...chromeArgs], { stdio: "ignore" })
@@ -219,7 +226,8 @@ async function main(): Promise<void> {
     const back = await tool("browser_takeover");
     check(back.ok, "the tab can be taken back", back.text);
     const afterBack = await tool("browser_click", { ref: topRef });
-    check(afterBack.ok && (await read("document.getElementById('out').textContent")).includes("top clicked"), "after takeover the click works");
+    const outAfterBack = afterBack.ok ? await read("document.getElementById('out').textContent") : "";
+    check(afterBack.ok && outAfterBack.includes("top clicked"), "after takeover the click works", `${afterBack.text} | out=${outAfterBack}`);
 
     const scriptDir = mkdtempSync(join(tmpdir(), "pbh-e2e-script-"));
     const scriptPath = join(scriptDir, "steps.js");
